@@ -287,6 +287,33 @@ function checkProject(b) {
   return { name, color: b.color, folders };
 }
 
+// Project guidelines live in the folder's CLAUDE.md, which Claude Code reads at the start of
+// every chat in that folder and the folders inside it. Only a project's own folders qualify.
+function guideFolder(dir) {
+  if (typeof dir !== 'string' || !dir) throw fail(400, 'pick one of the project\'s folders');
+  const ok = snapshot().projects.some((p) => p.folders.includes(dir) || p.used.includes(dir));
+  if (!ok) throw fail(400, 'pick one of the project\'s folders');
+  try { if (!fs.statSync(dir).isDirectory()) throw new Error(); } catch { throw fail(404, 'that folder is not there'); }
+  return dir;
+}
+
+// CLAUDE.md, or .claude/CLAUDE.md when only that one is there.
+function guideFile(dir) {
+  const top = path.join(dir, 'CLAUDE.md');
+  const inner = path.join(dir, '.claude', 'CLAUDE.md');
+  return !fs.existsSync(top) && fs.existsSync(inner) ? inner : top;
+}
+
+function readGuide(dir) {
+  const file = guideFile(dir);
+  try {
+    const st = fs.statSync(file);
+    return { dir, file, exists: true, text: fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), mtime: st.mtimeMs };
+  } catch {
+    return { dir, file, exists: false, text: '', mtime: 0 };
+  }
+}
+
 const PROJECT_COLORS = ['#d97757', '#5b9cf6', '#4fbf8a', '#e8b04b', '#b07ce8', '#e86fa5', '#4cc3c9', '#8d95a5'];
 
 // ---- terminals ---------------------------------------------------------------
@@ -1155,6 +1182,25 @@ const routes = {
     store.save();
     skillsCache.clear();
     return { ok: true, id: b.id || store.state.projects[store.state.projects.length - 1].id };
+  },
+
+  'GET /api/guidelines': (b, url) => readGuide(guideFolder(url.searchParams.get('dir'))),
+
+  // mtime is what the editor loaded, so a change made meanwhile (Claude edits CLAUDE.md too) is not lost.
+  'POST /api/guidelines': async (b) => {
+    const dir = guideFolder(b.dir);
+    if (typeof b.text !== 'string' || b.text.length > 100000) throw fail(400, 'the guidelines must be text, at most 100,000 characters');
+    const now = readGuide(dir);
+    if (Number(b.mtime || 0) !== now.mtime) throw fail(409, 'CLAUDE.md changed since you opened it; close and open Guidelines again to see the new text');
+    if (!now.exists && !b.text.trim()) return now;
+    const crlf = now.exists && fs.readFileSync(now.file, 'utf8').includes('\r\n');
+    let text = b.text.replace(/\r\n/g, '\n');
+    if (text && !text.endsWith('\n')) text += '\n';
+    const tmp = now.file + '.cs-tmp';
+    fs.writeFileSync(tmp, crlf ? text.replace(/\n/g, '\r\n') : text);
+    fs.renameSync(tmp, now.file);
+    log(`guidelines saved in ${now.file}`);
+    return readGuide(dir);
   },
 
   'POST /api/projects/delete': async (b) => {

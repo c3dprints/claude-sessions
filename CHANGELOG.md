@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.30 (2026-11-27)
+
+- **Guidelines** on each project page: write what Claude should know and follow in that project (what it is, how you like the work done, what to avoid). It is saved as CLAUDE.md in the project folder, which Claude reads at the start of every chat there and in the folders inside it, in this app or anywhere else. A project with several folders has a folder picker. An existing CLAUDE.md (or .claude/CLAUDE.md) is opened as it is, its line endings are kept, and a change Claude made to it meanwhile is never overwritten.
+
 ## 1.5.29 (2026-11-19)
 
 - **Side by side** in the sidebar: run 2, 3 or 4 conversations next to each other. Each pane has a dropdown to pick its conversation: one running in the app, one in Windows Terminal (moved into the app), a closed one (reopened in that pane), or a new chat in one of your folders. Lay them out side by side, stacked, or as a grid two across. A conversation can only be in one pane at a time. Your panes and picks are remembered on that screen, and a pane whose session ended offers **Reopen it here**.

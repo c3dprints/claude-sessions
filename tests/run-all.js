@@ -777,6 +777,38 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       for (const id of [pid, bare]) await request(PORT, 'POST', '/api/projects/delete', { body: { id }, headers: H });
     });
 
+    await check('http: project guidelines are read from and saved to a project folder CLAUDE.md', async () => {
+      const root = path.join(fx.dir, 'guide-proj');
+      const other = path.join(fx.dir, 'guide-other');
+      for (const d of [root, other]) fs.mkdirSync(d, { recursive: true });
+      const pid = (await request(PORT, 'POST', '/api/projects/save', { body: { name: 'Guide', color: '#4fbf8a', folders: [root] }, headers: H })).json.id;
+      const get = (dir) => request(PORT, 'GET', '/api/guidelines?dir=' + encodeURIComponent(dir));
+      const put = (body) => request(PORT, 'POST', '/api/guidelines', { body, headers: H });
+      let g = (await get(root)).json;
+      assert.strictEqual(g.exists, false);
+      assert.strictEqual(g.file, path.join(root, 'CLAUDE.md'));
+      assert.strictEqual((await get(other)).status, 400, 'only the project folders');
+      assert.strictEqual((await put({ dir: other, text: 'x', mtime: 0 })).status, 400);
+      assert.strictEqual((await put({ dir: root, text: '  ', mtime: 0 })).json.exists, false, 'nothing written for empty text');
+      const saved = await put({ dir: root, text: 'Use plain language.', mtime: 0 });
+      assert.strictEqual(saved.status, 200, JSON.stringify(saved.json));
+      assert.strictEqual(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), 'Use plain language.\n');
+      assert.strictEqual((await put({ dir: root, text: 'stale', mtime: 0 })).status, 409, 'a change made meanwhile is not overwritten');
+      fs.writeFileSync(path.join(root, 'CLAUDE.md'), 'one\r\ntwo\r\n');
+      g = (await get(root)).json;
+      assert.strictEqual(g.text, 'one\ntwo\n');
+      await put({ dir: root, text: g.text + 'three', mtime: g.mtime });
+      assert.strictEqual(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8'), 'one\r\ntwo\r\nthree\r\n', 'Windows line endings are kept');
+      // Only .claude/CLAUDE.md there: that one is edited.
+      fs.mkdirSync(path.join(other, '.claude'));
+      fs.writeFileSync(path.join(other, '.claude', 'CLAUDE.md'), 'inner');
+      await request(PORT, 'POST', '/api/projects/save', { body: { id: pid, name: 'Guide', color: '#4fbf8a', folders: [root, other] }, headers: H });
+      g = (await get(other)).json;
+      assert.strictEqual(g.file, path.join(other, '.claude', 'CLAUDE.md'));
+      assert.strictEqual(g.text, 'inner');
+      await request(PORT, 'POST', '/api/projects/delete', { body: { id: pid }, headers: H });
+    });
+
     await check('http: put many sessions in a project at once, old ones stay listed with it', async () => {
       // A session last used 30 days ago: too old for History until it is put in a project.
       const ID4 = '44444444-4444-4444-8444-444444444444';

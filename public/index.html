@@ -389,6 +389,9 @@
 
   /* settings */
   #setDlg { width: min(680px, 94vw); }
+  #guideDlg { width: min(760px, 94vw); }
+  #guideText { width: 100%; min-height: 46vh; resize: vertical; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg, var(--surface-2)); font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; tab-size: 2; }
+  #guideDir { max-width: 100%; }
   #setDlg .dlg { max-height: 88vh; overflow-y: auto; }
   .set-sec { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
   .share-msg { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; line-height: 1.5; max-height: 220px; overflow: auto; user-select: text; }
@@ -761,6 +764,20 @@
       <button type="button" class="btn primary" data-act="proj-save">Save</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="guideDlg">
+  <div class="dlg">
+    <h3 id="guideTitle">Guidelines</h3>
+    <p class="note">Write what Claude should know and follow in this project: what it is, how you like the work done, what to avoid. It is saved as CLAUDE.md in the folder, and Claude reads it at the start of every chat in that folder and the folders inside it, in this app or anywhere else. Chats that are already open pick it up when they start again.</p>
+    <div class="f" id="guideDirRow"><span class="lbl">Folder</span><select id="guideDir"></select></div>
+    <textarea id="guideText" spellcheck="true" placeholder="This is the MakerQ print queue website.&#10;&#10;- Use plain language in anything customers read.&#10;- Run npm test before saying a change is done.&#10;- Never push to main without asking."></textarea>
+    <p class="note mono" id="guideWhere"></p>
+    <div class="btns">
+      <button type="button" class="btn" data-act="guide-cancel">Cancel</button>
+      <button type="button" class="btn primary" data-act="guide-save" id="guideSave">Save</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="pickDlg">
@@ -1832,6 +1849,7 @@ function renderProjHead() {
   $('#projHead').html = `<div class="phead" style="--pc:${esc(p.color)}">
     <h3>${esc(p.name)}</h3><span class="spacer"></span>
     <button class="btn primary" data-act="pick-open" data-pid="${esc(p.id)}" title="Put open, closed or older sessions in this project">Add sessions…</button>
+    <button class="btn" data-act="guide-open" data-pid="${esc(p.id)}" title="Instructions Claude follows in every chat in this project's folder (its CLAUDE.md)">Guidelines</button>
     <button class="btn" data-act="proj-edit" data-pid="${esc(p.id)}">Edit project</button>
     <div class="gchips">${S.groups.filter((g) => g.projectId === p.id).map((g) => `<button class="btn small" data-act="go" data-view="group" data-arg="${esc(g.id)}"><span style="color:${esc(p.color)}">▦</span> ${esc(g.name)} · ${g.members.length}</button>`).join('')}
       <button class="btn small ghost" data-act="group-new" data-pid="${esc(p.id)}" title="Sessions of this project side by side, which can message each other">+ New group</button></div>
@@ -2492,6 +2510,37 @@ function openProjEditor(p, assignAfter) {
   renderProjEditor();
   $('#projDlg').showModal();
   $('#projName').focus();
+}
+
+// Guidelines: the CLAUDE.md of one of the project's folders.
+let guide = null; // { pid, dir, mtime, loaded }
+async function openGuide(p) {
+  const dirs = projFolders(p);
+  if (!dirs.length) { toast('Give the project a folder first (Edit project), or start a chat in one', true); return; }
+  guide = { pid: p.id, dir: dirs[0], mtime: 0, loaded: '' };
+  $('#guideTitle').textContent = 'Guidelines for ' + p.name;
+  $('#guideDir').innerHTML = dirs.map((d) => `<option value="${esc(d)}">${esc(home(d))}</option>`).join('');
+  $('#guideDirRow').style.display = dirs.length < 2 ? 'none' : '';
+  if (!$('#guideDlg').open) $('#guideDlg').showModal();
+  await loadGuide(dirs[0]);
+}
+async function loadGuide(dir) {
+  const ta = $('#guideText');
+  ta.value = '';
+  ta.disabled = true;
+  $('#guideSave').disabled = true;
+  $('#guideWhere').textContent = 'Loading…';
+  try {
+    const r = await api('/api/guidelines?dir=' + encodeURIComponent(dir));
+    Object.assign(guide, { dir, mtime: r.mtime, loaded: r.text });
+    ta.value = r.text;
+    $('#guideWhere').textContent = (r.exists ? 'Saved in ' : 'Will be saved as ') + home(r.file);
+    ta.disabled = false;
+    $('#guideSave').disabled = false;
+    ta.focus();
+  } catch (e) {
+    $('#guideWhere').textContent = e.message;
+  }
 }
 
 function renderProjEditor() {
@@ -3651,6 +3700,18 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'proj-edit': openProjEditor(project(b.dataset.pid)); break;
+    case 'guide-open': { const p = project(b.dataset.pid); if (p) openGuide(p); break; }
+    case 'guide-cancel': $('#guideDlg').close(); break;
+    case 'guide-save': {
+      if (!guide) break;
+      const text = $('#guideText').value;
+      if (text === guide.loaded) { $('#guideDlg').close(); break; }
+      b.disabled = true;
+      const r = await act('/api/guidelines', { dir: guide.dir, text, mtime: guide.mtime }, 'Guidelines saved; new chats in this folder follow them');
+      b.disabled = false;
+      if (r) $('#guideDlg').close();
+      break;
+    }
     case 'proj-color': readProjEditor(); editProj.color = b.dataset.color; renderProjEditor(); break;
     case 'proj-add': {
       const v = $('#projAdd').value.trim().replace(/^"(.*)"$/, '$1');
@@ -3791,6 +3852,17 @@ $('#sideWtHead').textContent = 'In ' + WT;
 $('#optStartupLabel').textContent = STARTUP;
 $('#optStartup').addEventListener('change', (e) => act('/api/settings', { startWithWindows: e.target.checked }, e.target.checked ? (MAC ? 'Starts at login' : 'Starts with Windows') : (MAC ? 'Will not start at login' : 'Will not start with Windows')));
 $('#optTrust').addEventListener('change', (e) => act('/api/settings', { autoTrust: e.target.checked }, e.target.checked ? 'New chats trust their folder by themselves' : 'New chats ask about the folder again'));
+let guideWarned = 0;
+$('#guideDir').addEventListener('change', (e) => {
+  if (guide && $('#guideText').value !== guide.loaded && Date.now() - guideWarned > 6000) {
+    guideWarned = Date.now();
+    e.target.value = guide.dir;
+    toast('You have unsaved changes. Save first, or pick the folder again to drop them', true);
+    return;
+  }
+  guideWarned = 0;
+  loadGuide(e.target.value);
+});
 $('#optScan').addEventListener('change', (e) => {
   try { localStorage.setItem('cs-scan', e.target.checked ? 'on' : 'off'); } catch { /* private window */ }
   document.body.classList.toggle('noscan', !e.target.checked);
