@@ -1074,6 +1074,11 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       }
     });
 
+    await check('http: the state says how much memory the computer has and has free, for the RAM meter', async () => {
+      const m = (await request(PORT, 'GET', '/api/state')).json.sysMem;
+      assert.ok(m.total > 0 && m.free > 0 && m.free <= m.total, JSON.stringify(m));
+    });
+
     await check('http: quick keys: Ctrl+S types /shop by default, and only sensible keys are kept', async () => {
       const set = (quickKeys) => request(PORT, 'POST', '/api/settings', { body: { quickKeys }, headers: H });
       const st = (await request(PORT, 'GET', '/api/state')).json;

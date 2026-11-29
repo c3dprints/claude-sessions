@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.33 (2026-11-29)
+
+- **RAM meter** at the top: how much of the computer's memory is in use, with the part the Claude chats use in the accent color and their total beside it. It turns yellow at 75% and red at 90%. Click it for the Memory settings, where idle chats can be put to sleep. It replaces the small RAM count next to the session counts.
+
 ## 1.5.32 (2026-11-29)
 
 - **Quick keys** (Settings): a key combination that types a command into the chat you are in. Ctrl+S types /shop to start with. Add your own: click the key box, press the keys (Ctrl, Alt or Cmd with a letter or digit, or F1 to F12), write what it types, and tick **Enter** to send it straight away. They work in every chat in the app, side by side and in groups, and show as buttons above the keyboard on a phone.

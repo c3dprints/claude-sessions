@@ -267,6 +267,8 @@ function snapshot() {
     groups: groupsView(terms),
     terminals: { up: host.up, outdated: host.outdated, error: host.error, list: terms },
     usage: usage.planUsage(CLAUDE_DIR, DATA_DIR),
+    // The computer's memory: total and what is still available, for the RAM meter.
+    sysMem: { total: os.totalmem(), free: os.freemem() },
     update: { ...updateStatus(), busy: updateBusy },
     settings: {
       autoUpdate: !!store.state.settings.autoUpdate,

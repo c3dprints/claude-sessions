@@ -115,6 +115,10 @@
   .meter b { color: var(--text); font-size: 13.5px; font-variant-numeric: tabular-nums; }
   .meter .bar { width: 90px; }
   .meter.setup { color: var(--text); }
+  /* RAM: the chats' share in the accent color, the rest of what is in use after it. */
+  .bar.ram { display: inline-flex; }
+  .bar.ram > i { flex: none; border-radius: 0; }
+  .bar.ram > i.chats { background: var(--accent); }
   .bar { display: inline-block; height: 7px; border-radius: 4px; background: var(--c-free); overflow: hidden; vertical-align: middle; }
   .bar > i { display: block; height: 100%; background: var(--lvl, var(--ok)); border-radius: 4px; }
   .lvl-ok { --lvl: var(--ok); }
@@ -1791,8 +1795,7 @@ function renderHeader() {
     `<span class="chip"><b>${S.live.length}</b> open</span>` +
     chip('--working', n('busy'), 'working') +
     (waiting ? chip('--waiting', waiting, 'need you') : '') +
-    chip('--ok', n('idle'), 'idle') +
-    (memTotal() ? `<span class="chip" title="Memory the open chats use, with the programs they started. Settings, Memory can put idle chats to sleep.">${mb(memTotal())} RAM</span>` : '');
+    chip('--ok', n('idle'), 'idle');
   document.title = (waiting ? `(${waiting} need you) ` : `(${S.live.length}) `) + 'Claude Sessions';
   renderMeters();
   renderFolders();
@@ -1812,7 +1815,21 @@ function renderMeters() {
       : '';
     html = m('5h', 'Current 5-hour session', u.fiveHour) + m('Week', 'This week', u.sevenDay);
   }
-  $('#meters').html = html;
+  $('#meters').html = ramMeter() + html;
+}
+
+// The computer's memory in use, with the part the Claude chats use shown in the accent color.
+function ramMeter() {
+  const m = S.sysMem;
+  if (!m || !m.total) return '';
+  const used = Math.max(0, m.total - m.free);
+  const pct = Math.min(100, used / m.total * 100);
+  const chats = Math.min(memTotal(), used);
+  const chatPct = chats / m.total * 100;
+  const level = pct >= 90 ? 'lvl-high' : pct >= 75 ? 'lvl-warn' : 'lvl-ok';
+  const tip = `This computer: ${mb(used)} of ${mb(m.total)} memory in use (${Math.round(pct)}%).` +
+    (chats ? ` Claude chats use ${mb(chats)} of it (the colored part).` : '') + ' Click for Memory settings, where idle chats can be put to sleep.';
+  return `<button class="meter" data-act="mem-settings" title="${esc(tip)}">RAM <span class="bar ram ${level}"><i class="chats" style="width:${chatPct.toFixed(1)}%"></i><i style="width:${Math.max(0, pct - chatPct).toFixed(1)}%"></i></span> <b>${Math.round(pct)}%</b>${chats ? `<span>chats ${mb(chats)}</span>` : ''}</button>`;
 }
 
 function renderFolders() {
@@ -3796,6 +3813,12 @@ document.addEventListener('click', async (e) => {
     case 'qk-del': {
       const list = (S.settings.quickKeys || []).filter((_, i) => i !== Number(b.dataset.i));
       await act('/api/settings', { quickKeys: list }, 'Quick key removed');
+      break;
+    }
+    case 'mem-settings': {
+      openSettings();
+      const h = [...document.querySelectorAll('#setDlg h4')].find((x) => x.textContent === 'Memory');
+      if (h) h.scrollIntoView({ block: 'start' });
       break;
     }
     case 'sleep-all': {
