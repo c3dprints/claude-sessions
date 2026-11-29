@@ -25,6 +25,7 @@ const clipboard = require('./lib/clipboard');
 const { HostClient } = require('./lib/hostclient');
 const platform = require('./lib/platform');
 const remoteLib = require('./lib/remote');
+const webpush = require('./lib/webpush');
 const { giveWindowIcon } = require('./lib/windowicon');
 const teams = require('./lib/teams');
 const trustprompt = require('./lib/trustprompt');
@@ -49,6 +50,7 @@ const TEST_MODE = process.env.CS_TEST === '1';
 
 const store = new Store(DATA_DIR);
 const remote = new remoteLib.Remote(DATA_DIR);
+const push = new webpush.Push(DATA_DIR);
 // Tests point phone access at a spare loopback address instead of asking Tailscale.
 const REMOTE_IP_OVERRIDE = process.env.CS_REMOTE_IP || null;
 const host = new HostClient({ dataDir: DATA_DIR, pipe: process.env.CS_HOST_PIPE });
@@ -117,6 +119,7 @@ async function poll() {
     claimProjects();
     tendSleep();
     tendMemory();
+    tendNotify();
   } catch (e) {
     log(`poll failed: ${e.stack || e}`);
   } finally {
@@ -209,6 +212,72 @@ function tendSleep(now = Date.now()) {
   for (const { t, s } of sleepable(now, mins * 60000)) sleepTerm(t, s, `idle ${mins} min`).catch((e) => log(`sleep failed: ${e.message}`));
 }
 
+// ---- notifications ------------------------------------------------------------
+// A chat that finishes (working, then idle) or starts waiting for you. An open dashboard
+// on the PC shows it; with none open, Windows (or macOS) does. Phones get a web push.
+
+const lastStatus = new Map(); // sessionId -> status at the last poll
+let notes = []; // newest last: { id, kind, sessionId, tid, title, body, at }
+let noteSeq = 0;
+
+function tendNotify() {
+  const seen = new Set();
+  for (const s of live) {
+    if (s.kind !== 'interactive') continue;
+    seen.add(s.sessionId);
+    const prev = lastStatus.get(s.sessionId);
+    lastStatus.set(s.sessionId, s.status);
+    if (prev === undefined || prev === s.status) continue;
+    if (s.status === 'waiting') notify('waiting', s);
+    else if (s.status === 'idle' && prev === 'busy') notify('done', s);
+  }
+  for (const id of [...lastStatus.keys()]) if (!seen.has(id)) lastStatus.delete(id);
+}
+
+function noteText(kind, s) {
+  if (kind === 'test') return { title: 'Claude Sessions', body: 'Notifications work. Chats that finish or need you will show up like this.' };
+  const name = String(store.state.nicknames[s.sessionId] || s.title || s.firstPrompt || s.name || 'A chat');
+  return { title: kind === 'done' ? 'Chat finished' : 'Chat needs you', body: name.length > 90 ? name.slice(0, 89) + '…' : name };
+}
+
+function notify(kind, s) {
+  const set = store.state.settings;
+  if (kind === 'done' && !set.notifyDone) return null;
+  if (kind === 'waiting' && !set.notifyWaiting) return null;
+  const term = s ? host.list().find((t) => t.pid === s.pid && !t.exited) : null;
+  const { title, body } = noteText(kind, s);
+  const note = { id: ++noteSeq, kind, sessionId: s ? s.sessionId : null, tid: term ? term.id : null, title, body, at: Date.now() };
+  notes.push(note);
+  if (notes.length > 30) notes = notes.slice(-30);
+  if (set.notifyPc && Date.now() - lastDashboardAt > 20000) systemNotify(title, body);
+  if (push.subs.length && !TEST_MODE) {
+    push.sendAll({ title, body, tag: note.sessionId || 'test', url: note.tid ? `/#t/${note.tid}` : '/' })
+      .then((r) => { if (r.some((x) => x < 200 || x >= 300)) log(`push answers: ${r.join(', ')}`); })
+      .catch((e) => log(`push failed: ${e.message}`));
+  }
+  return note;
+}
+
+// The system's own notification, for when no dashboard is open on this PC. On Windows it
+// carries the app's own ID, the one the Start menu shortcut has, so it shows our name and icon.
+const systemNotes = []; // what tests see instead
+function systemNotify(title, body) {
+  if (TEST_MODE) { systemNotes.push({ title, body }); return; }
+  const esc = (t) => String(t).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+  let child;
+  if (platform.WIN) {
+    const xml = `<toast><visual><binding template="ToastGeneric"><text>${esc(title)}</text><text>${esc(body)}</text></binding></visual></toast>`;
+    const ps = '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; ' +
+      '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; ' +
+      '$x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:CS_TOAST); ' +
+      "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('c3dprints.ClaudeSessions').Show((New-Object Windows.UI.Notifications.ToastNotification $x))";
+    child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { stdio: 'ignore', windowsHide: true, env: { ...process.env, CS_TOAST: xml } });
+  } else if (process.platform === 'darwin') {
+    child = spawn('osascript', ['-e', 'on run argv', '-e', 'display notification (item 2 of argv) with title (item 1 of argv)', '-e', 'end run', title, body], { stdio: 'ignore' });
+  }
+  if (child) child.on('error', () => {});
+}
+
 let historyCache = { at: 0, key: '', items: [] };
 
 // Sessions put in a project by hand stay listed past the 14 days, so a project keeps them together;
@@ -269,6 +338,8 @@ function snapshot() {
     usage: usage.planUsage(CLAUDE_DIR, DATA_DIR),
     // The computer's memory: total and what is still available, for the RAM meter.
     sysMem: { total: os.totalmem(), free: os.freemem() },
+    notes,
+    push: { phones: push.subs.length },
     update: { ...updateStatus(), busy: updateBusy },
     settings: {
       autoUpdate: !!store.state.settings.autoUpdate,
@@ -280,6 +351,9 @@ function snapshot() {
       teamTalk: store.state.settings.teamTalk !== false,
       autoTrust: !!store.state.settings.autoTrust,
       sleepAfter: store.state.settings.sleepAfter || 0,
+      notifyDone: store.state.settings.notifyDone !== false,
+      notifyWaiting: store.state.settings.notifyWaiting !== false,
+      notifyPc: !!store.state.settings.notifyPc,
       quickKeys: store.state.settings.quickKeys || [],
     },
   };
@@ -1261,6 +1335,31 @@ const routes = {
     return { ok: true, count: 1 };
   },
 
+  // Notifications. A phone's push subscription belongs to the paired device making the request.
+  'GET /api/push': (b, url, req) => {
+    const d = remote.check(req.headers.cookie);
+    return { key: push.publicKey(), on: !!d && push.has(d.id) };
+  },
+  'POST /api/push/subscribe': (b, url, req) => {
+    const d = remote.check(req.headers.cookie);
+    if (!d) throw fail(403, 'only a paired phone turns on push here');
+    push.subscribe(d.id, b.subscription);
+    log(`push on for ${d.name}`);
+    return { ok: true };
+  },
+  // A phone turns off its own; the PC can turn off any (deviceId) or all.
+  'POST /api/push/unsubscribe': (b, url, req) => {
+    const d = remote.check(req.headers.cookie);
+    const id = d ? d.id : String(b.deviceId || '');
+    if (!d && id !== 'all' && !/^[0-9a-f]{12}$/.test(id)) throw fail(400, 'bad device id');
+    push.unsubscribe(id);
+    return { ok: true };
+  },
+  'POST /api/notify/test': () => {
+    notify('test', null);
+    return { ok: true, phones: push.subs.length };
+  },
+
   'POST /api/rename': async (b) => {
     if (!sessions.UUID_RE.test(String(b.sessionId))) throw fail(400, 'bad session id');
     const name = String(b.name || '').trim().slice(0, 80);
@@ -1427,6 +1526,7 @@ const routes = {
     if (typeof b.autoUpdate === 'boolean') store.state.settings.autoUpdate = b.autoUpdate;
     if (typeof b.teamTalk === 'boolean') store.state.settings.teamTalk = b.teamTalk;
     if (typeof b.autoTrust === 'boolean') store.state.settings.autoTrust = b.autoTrust;
+    for (const k of ['notifyDone', 'notifyWaiting', 'notifyPc']) if (typeof b[k] === 'boolean') store.state.settings[k] = b[k];
     if (b.quickKeys !== undefined) store.state.settings.quickKeys = checkQuickKeys(b.quickKeys);
     if (b.sleepAfter !== undefined) {
       if (!SLEEP_CHOICES.includes(b.sleepAfter)) throw fail(400, 'sleepAfter must be one of ' + SLEEP_CHOICES.join(', ') + ' minutes');
@@ -1509,6 +1609,7 @@ const routes = {
     const id = String(b.id || '');
     if (id !== 'all' && !/^[0-9a-f]{12}$/.test(id)) throw fail(400, 'bad device id');
     remote.forget(id);
+    push.unsubscribe(id);
     // Drop open phone connections; devices that are still paired reconnect by themselves.
     if (remoteSrv && remoteSrv.closeAllConnections) remoteSrv.closeAllConnections();
     return remoteInfo();

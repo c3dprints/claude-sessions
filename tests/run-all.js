@@ -122,6 +122,58 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
 (async () => {
   const fx = fakeClaude();
 
+  await check('web push: the phone can read the message, the signature checks out, only real push services', () => {
+    const webpush = require('../lib/webpush');
+    const crypto = require('crypto');
+    // The phone's side, as a browser makes it.
+    const ua = crypto.createECDH('prime256v1');
+    ua.generateKeys();
+    const auth = crypto.randomBytes(16);
+    const subKeys = { p256dh: ua.getPublicKey().toString('base64url'), auth: auth.toString('base64url') };
+    const msg = JSON.stringify({ title: 'Chat finished', body: 'fix the printer page' });
+    const body = webpush.encrypt(msg, subKeys);
+    const salt = body.subarray(0, 16);
+    assert.strictEqual(body.readUInt32BE(16), 4096);
+    const asPub = body.subarray(21, 21 + body[20]);
+    const shared = ua.computeSecret(asPub);
+    const ikm = Buffer.from(crypto.hkdfSync('sha256', shared, auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua.getPublicKey(), asPub]), 32));
+    const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+    const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+    const ct = body.subarray(21 + body[20]);
+    const d = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+    d.setAuthTag(ct.subarray(ct.length - 16));
+    const plain = Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+    assert.strictEqual(plain[plain.length - 1], 2, 'last record');
+    assert.strictEqual(plain.subarray(0, -1).toString(), msg);
+    // The VAPID token verifies with the public key the phone subscribed with.
+    const v = webpush.newVapid();
+    const jwt = webpush.vapidJwt(v, 'https://fcm.googleapis.com', 1000000);
+    const [h, p, sig] = jwt.split('.');
+    const pub = Buffer.from(v.publicKey, 'base64url');
+    const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') }, format: 'jwk' });
+    assert.ok(crypto.verify('sha256', Buffer.from(h + '.' + p), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')));
+    const claims = JSON.parse(Buffer.from(p, 'base64url'));
+    assert.strictEqual(claims.aud, 'https://fcm.googleapis.com');
+    assert.strictEqual(claims.exp, 1000 + 12 * 3600);
+    // Where it may send.
+    assert.ok(webpush.pushHostOk('https://fcm.googleapis.com/fcm/send/abc'));
+    assert.ok(webpush.pushHostOk('https://web.push.apple.com/abc'));
+    assert.ok(!webpush.pushHostOk('http://fcm.googleapis.com/x'), 'https only');
+    assert.ok(!webpush.pushHostOk('https://fcm.googleapis.com.evil.example/x'));
+    assert.ok(!webpush.pushHostOk('https://192.168.1.1/x'));
+    assert.ok(!webpush.pushHostOk('https://fcm.googleapis.com:8443/x'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-push-'));
+    const pz = new webpush.Push(dir);
+    assert.throws(() => pz.subscribe('aaaaaaaaaaaa', { endpoint: 'https://evil.example/x', keys: { p256dh: subKeys.p256dh, auth: subKeys.auth } }), /push service/);
+    pz.subscribe('aaaaaaaaaaaa', { endpoint: 'https://fcm.googleapis.com/fcm/send/1', keys: { p256dh: subKeys.p256dh, auth: subKeys.auth } });
+    pz.subscribe('aaaaaaaaaaaa', { endpoint: 'https://fcm.googleapis.com/fcm/send/2', keys: { p256dh: subKeys.p256dh, auth: subKeys.auth } });
+    assert.strictEqual(pz.subs.length, 1, 'a phone has one subscription; the new one replaces the old');
+    const firstKey = pz.publicKey();
+    const again = new webpush.Push(dir);
+    assert.strictEqual(again.subs[0].endpoint, 'https://fcm.googleapis.com/fcm/send/2');
+    assert.strictEqual(again.publicKey(), firstKey, 'the key stays the same across restarts');
+  });
+
   await check('memory: a chat counts the programs it started, once each', () => {
     const sessions = require('../lib/sessions');
     const rows = sessions.parseProcRows('10,1,100\n11,10,50\n12,11,25\n13,1,999\n0,0,7\nbad line\n');
@@ -1091,6 +1143,55 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       assert.strictEqual(ok.status, 200, JSON.stringify(ok.json));
       assert.deepStrictEqual(ok.json.quickKeys, [{ key: 'ctrl+shift+1', text: '/review [2J', enter: true }, { key: 'f5', text: '/compact', enter: false }]);
       await set([{ key: 'ctrl+s', text: '/shop', enter: false }]);
+    });
+
+    await check('http: notifications when a chat finishes or needs you, and the switches for them', async () => {
+      const SN = '7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c';
+      const state = async () => (await request(PORT, 'GET', '/api/state')).json;
+      const st0 = await state();
+      assert.strictEqual(st0.settings.notifyDone, true);
+      assert.strictEqual(st0.settings.notifyWaiting, true);
+      assert.strictEqual(st0.settings.notifyPc, false);
+      const pk = await request(PORT, 'GET', '/api/push');
+      assert.strictEqual(Buffer.from(pk.json.key, 'base64url').length, 65);
+      assert.strictEqual(pk.json.on, false);
+      assert.strictEqual((await request(PORT, 'POST', '/api/push/subscribe', { body: { subscription: {} }, headers: H })).status, 403, 'only a paired phone');
+      assert.strictEqual((await request(PORT, 'POST', '/api/push/unsubscribe', { body: { deviceId: '../x' }, headers: H })).status, 400);
+      assert.strictEqual((await request(PORT, 'POST', '/api/push/unsubscribe', { body: { deviceId: 'all' }, headers: H })).status, 200);
+      await request(PORT, 'POST', '/api/notify/test', { body: {}, headers: H });
+      assert.strictEqual((await state()).notes.slice(-1)[0].kind, 'test');
+
+      const r = await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, cols: 80, rows: 24 }, headers: H });
+      const tid = r.json.id;
+      const t = await until(async () => (await state()).terminals.list.find((x) => x.id === tid && x.pid), 15000);
+      const regFile = path.join(fx.dir, 'sessions', t.pid + '.json');
+      const reg = (status) => fs.writeFileSync(regFile, JSON.stringify({ pid: t.pid, sessionId: SN, cwd: fx.work, startedAt: 20, status, kind: 'interactive', name: 'notify me' }));
+      const lastFor = async (kind) => (await state()).notes.filter((n) => n.sessionId === SN && n.kind === kind);
+      try {
+        reg('busy');
+        await until(async () => (await state()).live.some((x) => x.sessionId === SN && x.status === 'busy'), 15000);
+        reg('idle');
+        const done = await until(async () => { const l = await lastFor('done'); return l.length && l; }, 15000);
+        assert.strictEqual(done[0].title, 'Chat finished');
+        assert.strictEqual(done[0].body, 'notify me');
+        assert.strictEqual(done[0].tid, tid, 'tapping it can open that chat');
+        reg('waiting');
+        const wait = await until(async () => { const l = await lastFor('waiting'); return l.length && l; }, 15000);
+        assert.strictEqual(wait[0].title, 'Chat needs you');
+        // Switched off: no more "finished".
+        await request(PORT, 'POST', '/api/settings', { body: { notifyDone: false }, headers: H });
+        reg('busy');
+        await until(async () => (await state()).live.some((x) => x.sessionId === SN && x.status === 'busy'), 15000);
+        reg('idle');
+        await until(async () => (await state()).live.some((x) => x.sessionId === SN && x.status === 'idle'), 15000);
+        await new Promise((res) => setTimeout(res, 3500));
+        assert.strictEqual((await lastFor('done')).length, 1, 'finished is off');
+      } finally {
+        await request(PORT, 'POST', '/api/settings', { body: { notifyDone: true }, headers: H });
+        fs.rmSync(regFile, { force: true });
+        await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H }).catch(() => {});
+        await request(PORT, 'POST', '/api/closed/dismiss', { body: { sessionId: SN }, headers: H });
+      }
     });
 
     await check('http: Move here only while idle', async () => {

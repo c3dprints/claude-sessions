@@ -878,6 +878,17 @@
       <p class="note">When Claude Code asks whether you trust the folder of a session the app starts, the app answers "Yes, I trust this folder" for you, so you go straight to the chat. Trusting a folder lets its own Claude settings, hooks and MCP servers run, so leave this off if you open folders you did not make.</p>
     </section>
 
+    <section class="set-sec" id="notifySec">
+      <h4>Notifications</h4>
+      <label class="switch" style="display:flex"><input type="checkbox" id="optNotDone"> When a chat finishes</label>
+      <label class="switch" style="display:flex"><input type="checkbox" id="optNotWait"> When a chat needs you (a question or a permission)</label>
+      <div class="set-row"><span class="lbl" id="notHere">This computer</span>
+        <button type="button" class="btn" data-act="notify-here" id="notHereBtn">Turn on</button>
+        <span class="note" id="notHereState"></span></div>
+      <p class="note" id="notNote"></p>
+      <div class="row"><button type="button" class="btn ghost" data-act="notify-test">Send a test</button></div>
+    </section>
+
     <section class="set-sec">
       <h4>Quick keys</h4>
       <p class="note">A key combination that types a command into the chat you are in, like Ctrl+S for /shop. Click the key box and press the keys, write what it types, and click Add. Tick <b>Enter</b> to send it straight away; leave it off to add more before you press Enter. A quick key replaces what that key did in Claude Code. On a phone they show as buttons above the keyboard.</p>
@@ -1787,7 +1798,98 @@ function connectStream() {
 function mb(n) { return n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + ' GB' : Math.round(n / 1024 ** 2) + ' MB'; }
 function memTotal() { return S.live.reduce((a, s) => a + (s.mem || 0), 0); }
 
+// ---- notifications ------------------------------------------------------------
+// On the PC the open dashboard shows them (the server uses Windows notifications when
+// none is open). A phone gets them as web push through its service worker.
+let seenNote = null;
+function showNotes() {
+  const list = S.notes || [];
+  const top = list.length ? list[list.length - 1].id : 0;
+  if (seenNote === null || top < seenNote) { seenNote = top; return; } // first load, or the server restarted
+  const can = !ON_PHONE && S.settings.notifyPc && 'Notification' in window && Notification.permission === 'granted';
+  for (const n of list) {
+    if (n.id <= seenNote || !can) continue;
+    const looking = !document.hidden && document.hasFocus() && view === 'term' && n.tid && current === n.tid;
+    if (looking && n.kind !== 'test') continue;
+    try {
+      const x = new Notification(n.title, { body: n.body, tag: n.sessionId || 'test', icon: '/icon-192.png' });
+      x.onclick = () => { window.focus(); if (n.tid && S.terminals.list.some((t) => t.id === n.tid)) show(n.tid); x.close(); };
+    } catch { /* blocked */ }
+  }
+  seenNote = top;
+}
+
+let phonePush = null; // { key, on } for this phone
+async function loadPhonePush() {
+  try { phonePush = await api('/api/push'); } catch { phonePush = null; }
+  renderNotify();
+}
+function renderNotify() {
+  $('#optNotDone').checked = S.settings.notifyDone;
+  $('#optNotWait').checked = S.settings.notifyWaiting;
+  const btn = $('#notHereBtn');
+  const state = $('#notHereState');
+  btn.disabled = false;
+  if (!ON_PHONE) {
+    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const on = S.settings.notifyPc && perm === 'granted';
+    $('#notHere').textContent = 'This computer';
+    btn.textContent = on ? 'Turn off' : 'Turn on';
+    state.textContent = on ? 'On' : perm === 'denied' ? 'Blocked: allow notifications for this app in the browser\'s site settings' : 'Off';
+    const n = S.push.phones;
+    $('#notNote').textContent = 'They pop up while this window is open, and as Windows notifications when it is closed. ' +
+      `Phones turn theirs on in Settings on the phone${n ? ` (${n} phone${n > 1 ? 's are' : ' is'} on now)` : ''}; they need phone access over HTTPS.`;
+    return;
+  }
+  $('#notHere').textContent = 'This phone';
+  if (!window.isSecureContext || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    btn.disabled = true;
+    btn.textContent = 'Turn on';
+    state.textContent = window.isSecureContext ? 'Not supported here' : 'Needs HTTPS';
+    $('#notNote').textContent = window.isSecureContext
+      ? 'On an iPhone, add this app to the Home Screen first (Share, Add to Home Screen) and open it from there.'
+      : 'Phones only allow notifications over HTTPS. On the PC, open Settings, Phone access and set up HTTPS, then open the https:// address on this phone.';
+    return;
+  }
+  if (!phonePush) { btn.textContent = 'Turn on'; state.textContent = ''; loadPhonePush(); return; }
+  btn.textContent = phonePush.on ? 'Turn off' : 'Turn on';
+  state.textContent = phonePush.on ? 'On' : Notification.permission === 'denied' ? 'Blocked: allow notifications for this site in the browser settings' : 'Off';
+  $('#notNote').textContent = 'Works while the PC is on and this phone is on Tailscale. The message goes through your phone\'s own push service, encrypted so only this phone can read it.';
+}
+function b64uBytes(s) {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+async function notifyHere() {
+  if (!ON_PHONE) {
+    const on = S.settings.notifyPc && Notification.permission === 'granted';
+    if (on) return act('/api/settings', { notifyPc: false }, 'Notifications off on this computer');
+    if (!('Notification' in window)) return toast('This browser cannot show notifications', true);
+    const p = await Notification.requestPermission();
+    if (p !== 'granted') { renderNotify(); return toast('Notifications were not allowed', true); }
+    return act('/api/settings', { notifyPc: true }, 'Notifications on for this computer');
+  }
+  const reg = await navigator.serviceWorker.ready;
+  if (phonePush && phonePush.on) {
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe().catch(() => {});
+    await act('/api/push/unsubscribe', {}, 'Notifications off on this phone');
+    return loadPhonePush();
+  }
+  const p = await Notification.requestPermission();
+  if (p !== 'granted') { renderNotify(); return toast('Notifications were not allowed', true); }
+  try {
+    const key = (phonePush && phonePush.key) || (await api('/api/push')).key;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) await sub.unsubscribe().catch(() => {});
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(key) });
+    await act('/api/push/subscribe', { subscription: sub.toJSON() }, 'Notifications on for this phone');
+  } catch (e) { toast('Could not turn on notifications: ' + e.message, true); }
+  return loadPhonePush();
+}
+
 function renderHeader() {
+  showNotes();
   const n = (st) => S.live.filter((s) => s.status === st).length;
   const chip = (color, count, text) => `<span class="chip"><span class="dot" style="background:var(${color})"></span><b>${count}</b> ${text}</span>`;
   const waiting = n('waiting');
@@ -2276,6 +2378,7 @@ function renderUpdates() {
   $('#optTrust').checked = S.settings.autoTrust;
   $('#optSleep').value = String(S.settings.sleepAfter || 0);
   renderQuickKeys();
+  renderNotify();
   $('#memNow').textContent = memTotal() ? `Open chats use about ${mb(memTotal())} now.` : '';
 }
 
@@ -3821,6 +3924,12 @@ document.addEventListener('click', async (e) => {
       if (h) h.scrollIntoView({ block: 'start' });
       break;
     }
+    case 'notify-here': b.disabled = true; try { await notifyHere(); } finally { b.disabled = false; } break;
+    case 'notify-test': {
+      const r = await act('/api/notify/test', {});
+      if (r) toast(r.phones ? `Test sent here and to ${r.phones} phone${r.phones > 1 ? 's' : ''}` : 'Test sent');
+      break;
+    }
     case 'sleep-all': {
       const r = await act('/api/sleep', { all: true });
       if (r) toast(r.count ? `${r.count} idle chat${r.count > 1 ? 's' : ''} put to sleep` : 'No idle chats running in the app');
@@ -3986,6 +4095,8 @@ $('#qkKey').addEventListener('keydown', (e) => {
   qkDraft = c;
   e.target.value = keyLabel(c);
 });
+$('#optNotDone').addEventListener('change', (e) => act('/api/settings', { notifyDone: e.target.checked }));
+$('#optNotWait').addEventListener('change', (e) => act('/api/settings', { notifyWaiting: e.target.checked }));
 $('#optSleep').addEventListener('change', (e) => {
   const v = Number(e.target.value);
   act('/api/settings', { sleepAfter: v }, v ? `Idle chats sleep after ${e.target.selectedOptions[0].textContent.replace(/^After /, '')}` : 'Chats are never put to sleep');

@@ -2,6 +2,13 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.34 (2026-11-29)
+
+- **Notifications** (Settings): when a chat finishes, and when a chat needs you (a question or a permission). Each kind has its own switch.
+  - **This computer**: Turn on asks the browser for permission. They pop up while the app window is open, and as Windows notifications (macOS on a Mac) when it is closed.
+  - **Phones**: Turn on in Settings on the phone. They arrive as push notifications even with the app closed, while the PC is on. Phones only allow this over HTTPS, so set up HTTPS under Phone access first; on an iPhone, add the app to the Home Screen. The message ("Chat finished" and the chat's name) goes through the phone's own push service, encrypted so only that phone can read it. Forgetting a phone turns its notifications off.
+  - **Send a test** checks it all.
+
 ## 1.5.33 (2026-11-29)
 
 - **RAM meter** at the top: how much of the computer's memory is in use, with the part the Claude chats use in the accent color and their total beside it. It turns yellow at 75% and red at 90%. Click it for the Memory settings, where idle chats can be put to sleep. It replaces the small RAM count next to the session counts.
