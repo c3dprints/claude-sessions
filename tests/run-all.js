@@ -122,6 +122,18 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
 (async () => {
   const fx = fakeClaude();
 
+  await check('memory: a chat counts the programs it started, once each', () => {
+    const sessions = require('../lib/sessions');
+    const rows = sessions.parseProcRows('10,1,100\n11,10,50\n12,11,25\n13,1,999\n0,0,7\nbad line\n');
+    assert.strictEqual(rows.length, 5);
+    const m = sessions.treeMemory(rows, [10, 13, 77]);
+    assert.strictEqual(m.get(10), 175, 'the chat, its child and grandchild');
+    assert.strictEqual(m.get(13), 999);
+    assert.ok(!m.has(77), 'a process that is gone has no number');
+    assert.strictEqual(sessions.treeMemory(rows, [0]).get(0), 7, 'a process that is its own parent is counted once');
+    assert.strictEqual(sessions.parseProcRows('  5   1  2048', 1024)[0].bytes, 2048 * 1024, 'ps gives KB');
+  });
+
   await check('phone access: tailnet range, device names, a code dies after 5 wrong tries', () => {
     const rl = require('../lib/remote');
     assert.ok(rl.isTailnetPeer('100.101.102.103') && rl.isTailnetPeer('::ffff:100.64.0.1'));
@@ -1009,6 +1021,56 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
         assert.ok(!after.terminals.list.some((t) => t.id === id));
       } finally {
         sreq.destroy();
+      }
+    });
+
+    await check('http: an idle chat in the app can be put to sleep, and wakes from Recently closed', async () => {
+      const SS = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+      const state = async () => (await request(PORT, 'GET', '/api/state')).json;
+      assert.strictEqual((await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 7 }, headers: H })).status, 400);
+      assert.strictEqual((await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 30 }, headers: H })).json.sleepAfter, 30);
+      await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 0 }, headers: H });
+      assert.strictEqual((await request(PORT, 'POST', '/api/sleep', { body: { sessionId: SS }, headers: H })).status, 404);
+      const r = await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, cols: 80, rows: 24 }, headers: H });
+      const tid = r.json.id;
+      const t = await until(async () => (await state()).terminals.list.find((x) => x.id === tid && x.pid), 15000);
+      const regFile = path.join(fx.dir, 'sessions', `${t.pid}.json`);
+      const reg = (status) => fs.writeFileSync(regFile, JSON.stringify({ pid: t.pid, sessionId: SS, cwd: fx.work, startedAt: 20, status, kind: 'interactive' }));
+      try {
+        reg('busy');
+        await until(async () => (await state()).live.some((x) => x.sessionId === SS), 15000);
+        assert.strictEqual((await request(PORT, 'POST', '/api/sleep', { body: { sessionId: SS }, headers: H })).status, 409, 'not while it works');
+        reg('idle');
+        await until(async () => (await state()).live.some((x) => x.sessionId === SS && x.status === 'idle'), 15000);
+        const slept = await request(PORT, 'POST', '/api/sleep', { body: { sessionId: SS }, headers: H });
+        assert.strictEqual(slept.status, 200, JSON.stringify(slept.json));
+        assert.ok(!(await state()).terminals.list.some((x) => x.id === tid), 'it leaves the In this app list at once');
+        fs.rmSync(regFile, { force: true });
+        const st = await until(async () => { const v = await state(); return v.closed.some((c) => c.sessionId === SS) && v; }, 15000);
+        assert.ok(st.closed.find((c) => c.sessionId === SS).slept, 'marked asleep under Recently closed');
+      } finally {
+        fs.rmSync(regFile, { force: true });
+        await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H }).catch(() => {});
+        await request(PORT, 'POST', '/api/closed/dismiss', { body: { sessionId: SS }, headers: H });
+      }
+
+      // By itself: idle longer than the setting, so the next poll puts it to sleep.
+      const SA = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b';
+      const r2 = await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, cols: 80, rows: 24 }, headers: H });
+      const t2 = await until(async () => (await state()).terminals.list.find((x) => x.id === r2.json.id && x.pid), 15000);
+      const reg2 = path.join(fx.dir, 'sessions', t2.pid + '.json');
+      const old = Date.now() - 20 * 60000;
+      fs.writeFileSync(reg2, JSON.stringify({ pid: t2.pid, sessionId: SA, cwd: fx.work, startedAt: old, updatedAt: old, statusUpdatedAt: old, status: 'idle', kind: 'interactive' }));
+      try {
+        await until(async () => (await state()).live.some((x) => x.sessionId === SA), 15000);
+        assert.ok((await state()).terminals.list.some((x) => x.id === r2.json.id), 'nothing happens while sleep is off');
+        await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 15 }, headers: H });
+        await until(async () => !(await state()).terminals.list.some((x) => x.id === r2.json.id), 15000);
+      } finally {
+        await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 0 }, headers: H });
+        fs.rmSync(reg2, { force: true });
+        await request(PORT, 'POST', '/api/term/kill', { body: { id: r2.json.id }, headers: H }).catch(() => {});
+        await request(PORT, 'POST', '/api/closed/dismiss', { body: { sessionId: SA }, headers: H });
       }
     });
 

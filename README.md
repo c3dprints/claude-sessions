@@ -66,6 +66,7 @@ More help, including how to uninstall, is in the [wiki](https://github.com/c3dpr
 - **Wiki**: the markdown pages in the wiki folders (picked under **Folders**) and Claude's auto memory, searchable.
 - **Close out** (session top bar): types `/closeout` into the session so a closeout skill can save what the session decided before you end it, then offers End session once the report is in.
 - **Fold the sidebar** (button next to Settings): shrinks the left side to icons and letter badges for more room in terminals and chats.
+- **Memory and sleep**: each chat shows its memory use; idle chats in the app can be put to sleep (by hand or after a set time) and woken again with the conversation intact.
 - **Guidelines** (project page): edit the project folder's CLAUDE.md, the instructions Claude follows in every chat there.
 - **Side by side** (sidebar): 2 to 4 panes, each with a dropdown to pick the conversation it shows (running, in Windows Terminal, closed, or a new chat); side by side, stacked or a grid.
 - **Settings** (gear, bottom left): **Share this app** (copy a plain-text message with the download links to send a friend), updates, Start with Windows, app theme (System, Dark, Light, or the cyberpunk Night City and Netrunner looks) and the terminal look (7 own looks, 17 popular themes such as Dracula, Nord and Catppuccin, or your own colors; text size). The icon next to **All sessions** checks for updates in one click.

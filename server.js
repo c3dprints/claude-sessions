@@ -115,11 +115,77 @@ async function poll() {
     if (pids) store.observe(live);
     tendGroups();
     claimProjects();
+    tendSleep();
+    tendMemory();
   } catch (e) {
     log(`poll failed: ${e.stack || e}`);
   } finally {
     polling = false;
   }
+}
+
+// ---- memory and sleep ------------------------------------------------------
+// Each chat is its own Claude Code process, often 250 to 500 MB with what it starts.
+// Memory is read while someone is looking (every 20 seconds); sleep ends idle in-app chats.
+
+let memByPid = new Map();
+let memAt = 0;
+let memBusy = false;
+let lastStateAt = 0; // any dashboard, here or on a phone
+const SLEEP_CHOICES = [0, 15, 30, 60, 120, 240, 480];
+
+function tendMemory() {
+  if (memBusy || !live.length || Date.now() - memAt < 20000 || Date.now() - lastStateAt > 60000) return;
+  memBusy = true;
+  memAt = Date.now();
+  sessions.processMemory().then((rows) => {
+    if (rows) memByPid = sessions.treeMemory(rows, live.map((s) => s.pid));
+  }).catch(() => {}).finally(() => { memBusy = false; });
+}
+
+// In-app chats that can sleep: running, idle, and not in a group (a teammate may message it).
+function sleepable(now, minIdleMs) {
+  const inGroup = new Set(store.state.groups.flatMap((g) => g.members.map((m) => m.tid)));
+  const out = [];
+  for (const t of host.list()) {
+    if (t.exited || !t.pid || removing.has(t.id) || inGroup.has(t.id)) continue;
+    const s = live.find((x) => x.pid === t.pid);
+    if (!s || s.status !== 'idle' || s.kind !== 'interactive') continue;
+    const since = Math.max(s.statusSince || 0, s.lastActivity || 0);
+    if (minIdleMs && (!since || now - since < minIdleMs)) continue;
+    out.push({ t, s });
+  }
+  return out;
+}
+
+async function sleepTerm(t, s, why) {
+  removing.add(t.id);
+  pausedTerms.delete(t.id);
+  store.state.slept[s.sessionId] = Date.now();
+  store.save();
+  log(`put ${s.sessionId} to sleep (${why}) to free memory`);
+  try {
+    await host.request({ t: 'kill', id: t.id });
+  } catch (e) {
+    removing.delete(t.id);
+    delete store.state.slept[s.sessionId];
+    store.save();
+    throw e;
+  }
+}
+
+function tendSleep(now = Date.now()) {
+  // Forget the mark once the chat is open again or gone from Recently closed.
+  const closedIds = new Set(store.state.closed.map((c) => c.sessionId));
+  let changed = false;
+  for (const [id, at] of Object.entries(store.state.slept)) {
+    if (now - at < 60000) continue; // still ending
+    if (live.some((s) => s.sessionId === id) || !closedIds.has(id)) { delete store.state.slept[id]; changed = true; }
+  }
+  if (changed) store.save();
+  const mins = store.state.settings.sleepAfter;
+  if (!mins || !host.up) return;
+  for (const { t, s } of sleepable(now, mins * 60000)) sleepTerm(t, s, `idle ${mins} min`).catch((e) => log(`sleep failed: ${e.message}`));
 }
 
 let historyCache = { at: 0, key: '', items: [] };
@@ -162,8 +228,8 @@ function snapshot() {
     ...s, nickname: nick[s.sessionId] || null, project: projectOf(store.state, s),
     archived: store.state.archived[s.sessionId] || null, hidden: store.state.hidden[s.sessionId] || null,
   });
-  const liveV = live.filter((s) => !ending.has(s.pid)).map((s) => ({ ...withNick(s), appId: appByPid.get(s.pid) || null, context: contextBrief(s) }));
-  const closedV = closed.map(withNick);
+  const liveV = live.filter((s) => !ending.has(s.pid)).map((s) => ({ ...withNick(s), appId: appByPid.get(s.pid) || null, context: contextBrief(s), mem: memByPid.get(s.pid) || null }));
+  const closedV = closed.map((c) => ({ ...withNick(c), slept: store.state.slept[c.sessionId] || null }));
   const historyV = history.map(withNick);
   const all = [...liveV, ...closedV, ...historyV];
   return {
@@ -190,6 +256,7 @@ function snapshot() {
       remote: !!store.state.settings.remote,
       teamTalk: store.state.settings.teamTalk !== false,
       autoTrust: !!store.state.settings.autoTrust,
+      sleepAfter: store.state.settings.sleepAfter || 0,
     },
   };
 }
@@ -1153,6 +1220,23 @@ const routes = {
     return { ok: true };
   },
 
+  // Sleep one chat (sessionId), or every idle chat in the app now (all: true). The conversation is kept.
+  'POST /api/sleep': async (b) => {
+    const now = Date.now();
+    if (b.all === true) {
+      const list = sleepable(now, 0);
+      for (const { t, s } of list) await sleepTerm(t, s, 'by hand');
+      return { ok: true, count: list.length };
+    }
+    if (!sessions.UUID_RE.test(String(b.sessionId))) throw fail(400, 'bad session id');
+    const s = live.find((x) => x.sessionId === b.sessionId);
+    const t = s && host.list().find((x) => x.pid === s.pid && !x.exited && !removing.has(x.id));
+    if (!t) throw fail(404, 'that chat is not running in this app');
+    if (s.status !== 'idle') throw fail(409, 'wait until it is idle, then put it to sleep');
+    await sleepTerm(t, s, 'by hand');
+    return { ok: true, count: 1 };
+  },
+
   'POST /api/rename': async (b) => {
     if (!sessions.UUID_RE.test(String(b.sessionId))) throw fail(400, 'bad session id');
     const name = String(b.name || '').trim().slice(0, 80);
@@ -1319,6 +1403,10 @@ const routes = {
     if (typeof b.autoUpdate === 'boolean') store.state.settings.autoUpdate = b.autoUpdate;
     if (typeof b.teamTalk === 'boolean') store.state.settings.teamTalk = b.teamTalk;
     if (typeof b.autoTrust === 'boolean') store.state.settings.autoTrust = b.autoTrust;
+    if (b.sleepAfter !== undefined) {
+      if (!SLEEP_CHOICES.includes(b.sleepAfter)) throw fail(400, 'sleepAfter must be one of ' + SLEEP_CHOICES.join(', ') + ' minutes');
+      store.state.settings.sleepAfter = b.sleepAfter;
+    }
     if (typeof b.startWithWindows === 'boolean' && !TEST_MODE) await startup.setEnabled(b.startWithWindows);
     store.save();
     return snapshot().settings;
@@ -1618,6 +1706,7 @@ async function handle(req, res, isRemote = false) {
   }
 
   if (!isRemote && req.method === 'GET' && url.pathname === '/api/state') lastDashboardAt = Date.now();
+  if (req.method === 'GET' && url.pathname === '/api/state') lastStateAt = Date.now();
 
   if (req.method === 'GET' && STATIC[url.pathname]) {
     const [file, type] = STATIC[url.pathname];

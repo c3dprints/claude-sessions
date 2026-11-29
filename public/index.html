@@ -88,8 +88,8 @@
     content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 9999;
     background: repeating-linear-gradient(to bottom, rgba(0,0,0,.16) 0 1px, transparent 1px 3px);
   }
-  .scan-row { display: none; }
-  :root:is([data-theme="nightcity"], [data-theme="netrunner"]) .scan-row { display: flex; }
+  .switch.scan-row { display: none; }
+  :root:is([data-theme="nightcity"], [data-theme="netrunner"]) .switch.scan-row { display: inline-flex; }
   #themeSeg { flex-wrap: wrap; }
 
   * { box-sizing: border-box; }
@@ -863,6 +863,17 @@
       <h4>New chats</h4>
       <label class="switch"><input type="checkbox" id="optTrust"> Trust the folder by itself</label>
       <p class="note">When Claude Code asks whether you trust the folder of a session the app starts, the app answers "Yes, I trust this folder" for you, so you go straight to the chat. Trusting a folder lets its own Claude settings, hooks and MCP servers run, so leave this off if you open folders you did not make.</p>
+    </section>
+
+    <section class="set-sec">
+      <h4>Memory</h4>
+      <div class="set-row"><span class="lbl">Put idle chats to sleep</span>
+        <select id="optSleep">
+          <option value="0">Never</option><option value="15">After 15 minutes idle</option><option value="30">After 30 minutes idle</option>
+          <option value="60">After 1 hour idle</option><option value="120">After 2 hours idle</option><option value="240">After 4 hours idle</option><option value="480">After 8 hours idle</option>
+        </select></div>
+      <p class="note">Every open chat keeps its own Claude Code running, often 250 to 500 MB of memory each, even while it waits for you. A sleeping chat is ended to free that memory, but the conversation is kept: it waits under Recently closed marked 💤 asleep, and <b>Wake</b> picks it up where you left off. Only chats running in this app and sitting idle are put to sleep; chats that are working or asking you something, chats in a group, and chats in Windows Terminal are left alone. Each card shows how much memory its chat uses.</p>
+      <div class="row"><button type="button" class="btn" data-act="sleep-all">Sleep all idle chats now</button> <span class="note" id="memNow"></span></div>
     </section>
 
     <section class="set-sec">
@@ -1708,6 +1719,9 @@ function connectStream() {
 
 // ---- header and sidebar ------------------------------------------------------------
 
+function mb(n) { return n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + ' GB' : Math.round(n / 1024 ** 2) + ' MB'; }
+function memTotal() { return S.live.reduce((a, s) => a + (s.mem || 0), 0); }
+
 function renderHeader() {
   const n = (st) => S.live.filter((s) => s.status === st).length;
   const chip = (color, count, text) => `<span class="chip"><span class="dot" style="background:var(${color})"></span><b>${count}</b> ${text}</span>`;
@@ -1716,7 +1730,8 @@ function renderHeader() {
     `<span class="chip"><b>${S.live.length}</b> open</span>` +
     chip('--working', n('busy'), 'working') +
     (waiting ? chip('--waiting', waiting, 'need you') : '') +
-    chip('--ok', n('idle'), 'idle');
+    chip('--ok', n('idle'), 'idle') +
+    (memTotal() ? `<span class="chip" title="Memory the open chats use, with the programs they started. Settings, Memory can put idle chats to sleep.">${mb(memTotal())} RAM</span>` : '');
   document.title = (waiting ? `(${waiting} need you) ` : `(${S.live.length}) `) + 'Claude Sessions';
   renderMeters();
   renderFolders();
@@ -1834,7 +1849,7 @@ function renderBanner() {
     $('#banner').html = `<div class="banner"><div class="msg"><b>The dashboard server stopped.</b> Open Claude Sessions from the Desktop shortcut to start it again. Sessions inside the app keep running.</div></div>`;
     return;
   }
-  const fresh = S.closed.filter((c) => Date.now() - c.closedAt < 15 * 60000);
+  const fresh = S.closed.filter((c) => !c.slept && Date.now() - c.closedAt < 15 * 60000);
   if (!fresh.length) { $('#banner').html = ''; return; }
   const c = fresh[0];
   const more = fresh.length > 1 ? ` (and ${fresh.length - 1} more below)` : '';
@@ -1912,11 +1927,12 @@ function renderLive() {
       <div class="row"><span class="status"><span class="dot"></span>${st.text} <span class="since">· ${dur(s.statusSince)}</span></span>
         <span class="where">${s.appId ? 'in app' : WT}</span></div>
       ${titleHtml}
-      <div class="meta">${pchip(s)}<span class="path" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span><span>opened ${ago(s.startedAt)}</span>${s.kind !== 'interactive' ? `<span>${esc(s.kind)}</span>` : ''}</div>
+      <div class="meta">${pchip(s)}<span class="path" title="${esc(s.cwd)}">${esc(home(s.cwd))}</span><span>opened ${ago(s.startedAt)}</span>${s.mem ? `<span title="Memory this chat uses, with the programs it started">${mb(s.mem)}</span>` : ''}${s.kind !== 'interactive' ? `<span>${esc(s.kind)}</span>` : ''}</div>
       ${s.lastPrompt ? `<div class="prompt" title="${esc(s.lastPrompt)}">${esc(s.lastPrompt)}</div>` : ''}
       <div class="actions">
         ${buttons}
         <button class="btn ghost" data-act="rename" data-id="${esc(s.sessionId)}">Rename</button>
+        ${s.appId && s.status === 'idle' ? `<button class="btn ghost" data-act="sleep" data-id="${esc(s.sessionId)}" title="End it to free its memory. The conversation is kept under Recently closed; Wake picks it up again.">Sleep</button>` : ''}
         <span class="ver">${ctxBadge(s) || `v${esc(s.version || '?')}`}</span>
       </div></div>`;
   }).join('') + '</div>';
@@ -1925,13 +1941,14 @@ function renderLive() {
 }
 
 function itemHtml(s, closed) {
-  const when = closed ? `<span class="closed-ago">closed ${ago(s.closedAt)}</span>` : `<span>active ${ago(s.lastActivity)}</span>`;
+  const when = closed && s.slept ? `<span class="closed-ago" title="Ended to free memory; the conversation is kept">💤 asleep ${ago(s.slept)}</span>`
+    : closed ? `<span class="closed-ago">closed ${ago(s.closedAt)}</span>` : `<span>active ${ago(s.lastActivity)}</span>`;
   const fresh = closed && Date.now() - s.closedAt < 15 * 60000 ? ' fresh' : '';
   const p = s.lastPrompt || s.firstPrompt;
   return `<div class="item${fresh}" draggable="true" data-sid="${esc(s.sessionId)}">
     <div class="t">${esc(label(s))}</div>
     <div class="a">
-      <button class="btn${closed ? ' primary' : ''}" data-act="resume" data-id="${esc(s.sessionId)}">Reopen</button>
+      <button class="btn${closed ? ' primary' : ''}" data-act="resume" data-id="${esc(s.sessionId)}">${closed && s.slept ? 'Wake' : 'Reopen'}</button>
       <button class="btn ghost" data-act="resume-wt" data-id="${esc(s.sessionId)}" title="Reopen in ${WT} instead">Terminal</button>
       ${closed ? `<button class="btn ghost" data-act="dismiss" data-id="${esc(s.sessionId)}" title="Remove from this list">✕</button>` : ''}
     </div>
@@ -2179,6 +2196,8 @@ function renderUpdates() {
   $('#optAuto').checked = S.settings.autoUpdate;
   $('#optTeam').checked = S.settings.teamTalk;
   $('#optTrust').checked = S.settings.autoTrust;
+  $('#optSleep').value = String(S.settings.sleepAfter || 0);
+  $('#memNow').textContent = memTotal() ? `Open chats use about ${mb(memTotal())} now.` : '';
 }
 
 const SAMPLE = [
@@ -3700,6 +3719,12 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'proj-edit': openProjEditor(project(b.dataset.pid)); break;
+    case 'sleep': await act('/api/sleep', { sessionId: b.dataset.id }, 'Asleep. Its memory is freed; Wake it from Recently closed'); break;
+    case 'sleep-all': {
+      const r = await act('/api/sleep', { all: true });
+      if (r) toast(r.count ? `${r.count} idle chat${r.count > 1 ? 's' : ''} put to sleep` : 'No idle chats running in the app');
+      break;
+    }
     case 'guide-open': { const p = project(b.dataset.pid); if (p) openGuide(p); break; }
     case 'guide-cancel': $('#guideDlg').close(); break;
     case 'guide-save': {
@@ -3851,6 +3876,10 @@ $('#setDlg').addEventListener('click', (e) => { if (e.target === $('#setDlg')) $
 $('#sideWtHead').textContent = 'In ' + WT;
 $('#optStartupLabel').textContent = STARTUP;
 $('#optStartup').addEventListener('change', (e) => act('/api/settings', { startWithWindows: e.target.checked }, e.target.checked ? (MAC ? 'Starts at login' : 'Starts with Windows') : (MAC ? 'Will not start at login' : 'Will not start with Windows')));
+$('#optSleep').addEventListener('change', (e) => {
+  const v = Number(e.target.value);
+  act('/api/settings', { sleepAfter: v }, v ? `Idle chats sleep after ${e.target.selectedOptions[0].textContent.replace(/^After /, '')}` : 'Chats are never put to sleep');
+});
 $('#optTrust').addEventListener('change', (e) => act('/api/settings', { autoTrust: e.target.checked }, e.target.checked ? 'New chats trust their folder by themselves' : 'New chats ask about the folder again'));
 let guideWarned = 0;
 $('#guideDir').addEventListener('change', (e) => {

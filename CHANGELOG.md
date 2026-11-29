@@ -2,6 +2,13 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.31 (2026-11-28)
+
+- **Memory**: each open chat card shows how much memory it uses (Claude Code plus the programs it started), and the top bar shows the total.
+- **Put idle chats to sleep** (Settings, Memory): after 15 minutes to 8 hours idle, a chat running in the app is ended to free its memory. The conversation is kept: it waits under Recently closed marked asleep, and **Wake** picks it up where you left off. Chats that are working or asking you something, chats in a group and chats in Windows Terminal are left alone. Off by default.
+- **Sleep** on an idle chat card, and **Sleep all idle chats now** in Settings, do it by hand.
+- The Scanlines switch no longer shows on the System, Dark and Light themes.
+
 ## 1.5.30 (2026-11-27)
 
 - **Guidelines** on each project page: write what Claude should know and follow in that project (what it is, how you like the work done, what to avoid). It is saved as CLAUDE.md in the project folder, which Claude reads at the start of every chat there and in the folders inside it, in this app or anywhere else. A project with several folders has a folder picker. An existing CLAUDE.md (or .claude/CLAUDE.md) is opened as it is, its line endings are kept, and a change Claude made to it meanwhile is never overwritten.
