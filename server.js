@@ -132,6 +132,27 @@ let memByPid = new Map();
 let memAt = 0;
 let memBusy = false;
 let lastStateAt = 0; // any dashboard, here or on a phone
+// Quick keys: a key combination that types text into the chat. Ctrl, Alt or Cmd plus a letter
+// or digit, or F1 to F12. Copy and paste keys stay as they are.
+const QUICK_KEY_RE = /^(ctrl\+)?(alt\+)?(shift\+)?(meta\+)?([a-z0-9]|f(?:[1-9]|1[0-2]))$/;
+const QUICK_RESERVED = ['ctrl+c', 'ctrl+v', 'ctrl+shift+c', 'ctrl+shift+v', 'meta+c', 'meta+v'];
+function checkQuickKeys(list) {
+  if (!Array.isArray(list) || list.length > 30) throw fail(400, 'quick keys must be a list of up to 30');
+  const seen = new Set();
+  return list.map((q) => {
+    const key = String((q && q.key) || '').toLowerCase();
+    const m = QUICK_KEY_RE.exec(key);
+    if (!m) throw fail(400, `${key || 'that key'} cannot be a quick key`);
+    if (!m[1] && !m[2] && !m[4] && !/^f/.test(m[5])) throw fail(400, 'a quick key needs Ctrl, Alt or Cmd, or use F1 to F12');
+    if (QUICK_RESERVED.includes(key)) throw fail(400, `${key} is kept for copy and paste`);
+    if (seen.has(key)) throw fail(400, `${key} is used twice`);
+    seen.add(key);
+    const text = String(q.text || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+    if (!text || text.length > 1000) throw fail(400, 'each quick key needs text to type, up to 1000 characters');
+    return { key, text, enter: q.enter === true };
+  });
+}
+
 const SLEEP_CHOICES = [0, 15, 30, 60, 120, 240, 480];
 
 function tendMemory() {
@@ -257,6 +278,7 @@ function snapshot() {
       teamTalk: store.state.settings.teamTalk !== false,
       autoTrust: !!store.state.settings.autoTrust,
       sleepAfter: store.state.settings.sleepAfter || 0,
+      quickKeys: store.state.settings.quickKeys || [],
     },
   };
 }
@@ -1403,6 +1425,7 @@ const routes = {
     if (typeof b.autoUpdate === 'boolean') store.state.settings.autoUpdate = b.autoUpdate;
     if (typeof b.teamTalk === 'boolean') store.state.settings.teamTalk = b.teamTalk;
     if (typeof b.autoTrust === 'boolean') store.state.settings.autoTrust = b.autoTrust;
+    if (b.quickKeys !== undefined) store.state.settings.quickKeys = checkQuickKeys(b.quickKeys);
     if (b.sleepAfter !== undefined) {
       if (!SLEEP_CHOICES.includes(b.sleepAfter)) throw fail(400, 'sleepAfter must be one of ' + SLEEP_CHOICES.join(', ') + ' minutes');
       store.state.settings.sleepAfter = b.sleepAfter;

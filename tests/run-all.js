@@ -1074,6 +1074,20 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       }
     });
 
+    await check('http: quick keys: Ctrl+S types /shop by default, and only sensible keys are kept', async () => {
+      const set = (quickKeys) => request(PORT, 'POST', '/api/settings', { body: { quickKeys }, headers: H });
+      const st = (await request(PORT, 'GET', '/api/state')).json;
+      assert.deepStrictEqual(st.settings.quickKeys, [{ key: 'ctrl+s', text: '/shop', enter: false }]);
+      assert.strictEqual((await set([{ key: 's', text: 'x' }])).status, 400, 'a plain letter would stop typing');
+      assert.strictEqual((await set([{ key: 'ctrl+c', text: 'x' }])).status, 400, 'copy stays copy');
+      assert.strictEqual((await set([{ key: 'ctrl+s', text: '' }])).status, 400);
+      assert.strictEqual((await set([{ key: 'ctrl+s', text: 'a' }, { key: 'CTRL+S', text: 'b' }])).status, 400, 'the same key twice');
+      const ok = await set([{ key: 'Ctrl+Shift+1', text: ' /review[2J ', enter: true }, { key: 'f5', text: '/compact' }]);
+      assert.strictEqual(ok.status, 200, JSON.stringify(ok.json));
+      assert.deepStrictEqual(ok.json.quickKeys, [{ key: 'ctrl+shift+1', text: '/review [2J', enter: true }, { key: 'f5', text: '/compact', enter: false }]);
+      await set([{ key: 'ctrl+s', text: '/shop', enter: false }]);
+    });
+
     await check('http: Move here only while idle', async () => {
       const busy = await request(PORT, 'POST', '/api/move', { body: { sessionId: ID1 }, headers: H });
       assert.strictEqual(busy.status, 409);

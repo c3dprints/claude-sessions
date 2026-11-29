@@ -377,6 +377,14 @@
   .swatches { display: flex; gap: 8px; }
   .swatches button { width: 26px; height: 26px; border-radius: 7px; border: 2px solid transparent; }
   .swatches button.on { border-color: var(--text); }
+  .qk-list { display: grid; gap: 4px; margin: 6px 0; }
+  .qk-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px; }
+  .qk-row kbd, #qkKey { font: 12.5px ui-monospace, Consolas, monospace; }
+  .qk-row kbd { padding: 2px 6px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--surface-2); white-space: nowrap; }
+  .qk-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .qk-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #qkKey { width: 150px; cursor: pointer; }
+  #qkText { flex: 1; min-width: 160px; }
   .fold-list { max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px; }
   .fold-list label { display: flex; gap: 8px; align-items: center; padding: 5px 8px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; cursor: pointer; }
   .fold-list label:hover { background: var(--surface-2); }
@@ -724,6 +732,7 @@
         <button type="button" data-key="right" aria-label="Right">→</button>
         <button type="button" data-key="enter">Enter</button>
         <button type="button" data-key="ctrlc">Ctrl+C</button>
+        <span id="kbQuick" style="display:contents"></span>
       </div>
       <div class="ended-bar" id="endedBar" hidden></div>
     </section>
@@ -863,6 +872,18 @@
       <h4>New chats</h4>
       <label class="switch"><input type="checkbox" id="optTrust"> Trust the folder by itself</label>
       <p class="note">When Claude Code asks whether you trust the folder of a session the app starts, the app answers "Yes, I trust this folder" for you, so you go straight to the chat. Trusting a folder lets its own Claude settings, hooks and MCP servers run, so leave this off if you open folders you did not make.</p>
+    </section>
+
+    <section class="set-sec">
+      <h4>Quick keys</h4>
+      <p class="note">A key combination that types a command into the chat you are in, like Ctrl+S for /shop. Click the key box and press the keys, write what it types, and click Add. Tick <b>Enter</b> to send it straight away; leave it off to add more before you press Enter. A quick key replaces what that key did in Claude Code. On a phone they show as buttons above the keyboard.</p>
+      <div class="qk-list" id="qkList"></div>
+      <div class="qk-add">
+        <input type="text" id="qkKey" readonly placeholder="Press keys…" aria-label="Key combination">
+        <input type="text" id="qkText" maxlength="1000" placeholder="Text to type, like /shop" autocomplete="off">
+        <label class="switch"><input type="checkbox" id="qkEnter"> Enter</label>
+        <button type="button" class="btn" data-act="qk-add">Add</button>
+      </div>
     </section>
 
     <section class="set-sec">
@@ -1375,6 +1396,8 @@ function getTerm(id) {
   term.onData((d) => sendInput(id, d));
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
+    const q = quickFor(e);
+    if (q) { e.preventDefault(); quickType(id, q); return false; }
     const k = e.key.toLowerCase();
     // macOS: Cmd+C copies, Cmd+V pastes through the browser, Ctrl+C always reaches Claude.
     if (MAC) {
@@ -1520,6 +1543,43 @@ document.addEventListener('change', (e) => {
   if (imgFor && files.length) uploadImages(imgFor, files);
 });
 
+// ---- quick keys ---------------------------------------------------------------
+// The combination a key press makes, like "ctrl+shift+s" (by key position, so Shift+1 is still 1).
+function comboOf(e) {
+  const k = /^Key([A-Z])$/.test(e.code) ? e.code.slice(3).toLowerCase()
+    : /^Digit(\d)$/.test(e.code) ? e.code.slice(5)
+    : /^F(\d{1,2})$/.test(e.code) ? e.code.toLowerCase() : null;
+  if (!k) return null;
+  return (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : '') + (e.metaKey ? 'meta+' : '') + k;
+}
+function quickFor(e) {
+  const list = S && S.settings && S.settings.quickKeys;
+  if (!list || !list.length) return null;
+  const c = comboOf(e);
+  return c ? list.find((q) => q.key === c) || null : null;
+}
+function keyLabel(k) {
+  return k.split('+').map((p) => p === 'ctrl' ? 'Ctrl' : p === 'alt' ? (MAC ? 'Option' : 'Alt') : p === 'shift' ? 'Shift' : p === 'meta' ? (MAC ? 'Cmd' : 'Win') : p.toUpperCase()).join('+');
+}
+// The text goes in as typed; Enter follows a moment later so Claude takes it as pressing Enter, not part of a paste.
+function quickType(id, q) {
+  sendInput(id, q.text);
+  if (q.enter) setTimeout(() => sendInput(id, '\r'), 150);
+}
+
+let qkDraft = null; // the combination picked in Settings, waiting for Add
+function renderQuickKeys() {
+  const list = S.settings.quickKeys || [];
+  $('#qkList').innerHTML = list.length ? list.map((q, i) => `<div class="qk-row"><kbd>${esc(keyLabel(q.key))}</kbd><code title="${esc(q.text)}">${esc(q.text)}</code>${q.enter ? '<span class="note">then Enter</span>' : ''}<button type="button" class="btn small ghost" data-act="qk-del" data-i="${i}" aria-label="Remove">✕</button></div>`).join('')
+    : '<p class="note">No quick keys yet.</p>';
+}
+function renderKeybarQuick() {
+  const list = (S && S.settings.quickKeys) || [];
+  const html = list.map((q, i) => `<button type="button" data-quick="${i}" title="${esc(keyLabel(q.key))}">${esc(q.text.length > 14 ? q.text.slice(0, 13) + '…' : q.text)}</button>`).join('');
+  const box = $('#kbQuick');
+  if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }
+}
+
 const inq = new Map();
 const sending = new Set();
 function sendInput(id, d) {
@@ -1657,6 +1717,7 @@ function startCloseout(id) {
 }
 
 function renderTermBar() {
+  renderKeybarQuick();
   if (view !== 'term' || !current || !S) return;
   const { t, s } = terminalInfo(current);
   if (s) lastKnown.set(current, s);
@@ -2197,6 +2258,7 @@ function renderUpdates() {
   $('#optTeam').checked = S.settings.teamTalk;
   $('#optTrust').checked = S.settings.autoTrust;
   $('#optSleep').value = String(S.settings.sleepAfter || 0);
+  renderQuickKeys();
   $('#memNow').textContent = memTotal() ? `Open chats use about ${mb(memTotal())} now.` : '';
 }
 
@@ -2339,6 +2401,8 @@ $('#optRemote').addEventListener('change', (e) => remoteCall('/api/remote', { en
 const KEYS = { esc: '\x1b', tab: '\t', stab: '\x1b[Z', enter: '\r', ctrlc: '\x03', up: 'A', down: 'B', right: 'C', left: 'D' };
 $('#keybar').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
 $('#keybar').addEventListener('click', (e) => {
+  const qb = e.target.closest('button[data-quick]');
+  if (qb && current) { const q = (S.settings.quickKeys || [])[Number(qb.dataset.quick)]; if (q) quickType(current, q); return; }
   const b = e.target.closest('button[data-key]');
   const t = current && terms.get(current);
   if (!b || !t) return;
@@ -3720,6 +3784,20 @@ document.addEventListener('click', async (e) => {
     }
     case 'proj-edit': openProjEditor(project(b.dataset.pid)); break;
     case 'sleep': await act('/api/sleep', { sessionId: b.dataset.id }, 'Asleep. Its memory is freed; Wake it from Recently closed'); break;
+    case 'qk-add': {
+      const text = $('#qkText').value.trim();
+      if (!qkDraft) { toast('Click the key box and press the keys first', true); $('#qkKey').focus(); break; }
+      if (!text) { toast('Write what the key should type', true); $('#qkText').focus(); break; }
+      const list = (S.settings.quickKeys || []).filter((q) => q.key !== qkDraft);
+      const r = await act('/api/settings', { quickKeys: [...list, { key: qkDraft, text, enter: $('#qkEnter').checked }] }, `${keyLabel(qkDraft)} now types ${text}`);
+      if (r) { qkDraft = null; $('#qkKey').value = ''; $('#qkText').value = ''; $('#qkEnter').checked = false; }
+      break;
+    }
+    case 'qk-del': {
+      const list = (S.settings.quickKeys || []).filter((_, i) => i !== Number(b.dataset.i));
+      await act('/api/settings', { quickKeys: list }, 'Quick key removed');
+      break;
+    }
     case 'sleep-all': {
       const r = await act('/api/sleep', { all: true });
       if (r) toast(r.count ? `${r.count} idle chat${r.count > 1 ? 's' : ''} put to sleep` : 'No idle chats running in the app');
@@ -3876,6 +3954,15 @@ $('#setDlg').addEventListener('click', (e) => { if (e.target === $('#setDlg')) $
 $('#sideWtHead').textContent = 'In ' + WT;
 $('#optStartupLabel').textContent = STARTUP;
 $('#optStartup').addEventListener('change', (e) => act('/api/settings', { startWithWindows: e.target.checked }, e.target.checked ? (MAC ? 'Starts at login' : 'Starts with Windows') : (MAC ? 'Will not start at login' : 'Will not start with Windows')));
+$('#qkKey').addEventListener('keydown', (e) => {
+  if (e.key === 'Tab' || (e.key === 'Escape' && !qkDraft)) return;
+  e.preventDefault();
+  if (e.key === 'Escape' || e.key === 'Backspace' || e.key === 'Delete') { qkDraft = null; e.target.value = ''; return; }
+  const c = comboOf(e);
+  if (!c) return; // a lone Ctrl, Shift or Alt while the combination is being pressed
+  qkDraft = c;
+  e.target.value = keyLabel(c);
+});
 $('#optSleep').addEventListener('change', (e) => {
   const v = Number(e.target.value);
   act('/api/settings', { sleepAfter: v }, v ? `Idle chats sleep after ${e.target.selectedOptions[0].textContent.replace(/^After /, '')}` : 'Chats are never put to sleep');

@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.32 (2026-11-29)
+
+- **Quick keys** (Settings): a key combination that types a command into the chat you are in. Ctrl+S types /shop to start with. Add your own: click the key box, press the keys (Ctrl, Alt or Cmd with a letter or digit, or F1 to F12), write what it types, and tick **Enter** to send it straight away. They work in every chat in the app, side by side and in groups, and show as buttons above the keyboard on a phone.
+
 ## 1.5.31 (2026-11-28)
 
 - **Memory**: each open chat card shows how much memory it uses (Claude Code plus the programs it started), and the top bar shows the total.
