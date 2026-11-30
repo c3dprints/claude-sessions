@@ -292,6 +292,42 @@
   .upd { display: inline-flex; gap: 8px; align-items: center; }
   .upd.ready { color: var(--ok); font-weight: 600; }
 
+  /* Search every chat, top right */
+  .hsearch { position: relative; flex: none; display: flex; align-items: center; }
+  .hsearch .hs-ico { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--muted); pointer-events: none; z-index: 32; }
+  .hsearch input { width: 230px; padding-left: 28px; background: var(--bg); }
+  .hs-pop { position: fixed; right: 12px; top: 56px; z-index: 30; width: min(600px, calc(100vw - 24px)); max-height: 72vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+  .hs-pop[hidden] { display: none; }
+  .hs-sum { font-size: 12px; color: var(--muted); padding: 4px 8px 6px; }
+  .hs-h { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; padding: 8px 10px 2px; }
+  a.hs-item { text-decoration: none; }
+  .hs-item { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 8px 10px; border-radius: 8px; font: inherit; cursor: pointer; }
+  .hs-item:hover, .hs-item.sel { background: var(--surface-2); }
+  .hs-item .nt { display: flex; gap: 6px; align-items: center; font-size: 13.5px; min-width: 0; }
+  .hs-item .nt b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .hs-item .ns { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hs-hit { display: block; font-size: 12.5px; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; }
+  .hs-hit i { font-style: normal; color: var(--muted); }
+  mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+  /* Pages: web pages chats made */
+  .pg-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; }
+  .pg-list { display: grid; gap: 8px; }
+  .pg-card { display: flex; gap: 12px; align-items: flex-start; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
+  .pg-card.off { opacity: .6; }
+  .pg-ico { flex: none; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--surface-2); font-size: 17px; }
+  .pg-main { flex: 1; min-width: 0; }
+  .pg-title { font-weight: 650; font-size: 14.5px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; background: none; border: 0; padding: 0; text-align: left; font-family: inherit; cursor: pointer; }
+  span.pg-title { cursor: default; }
+  .pg-title:hover { text-decoration: underline; }
+  span.pg-title:hover { text-decoration: none; }
+  .pg-desc { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .pg-meta { color: var(--muted); font-size: 12px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+  .pg-meta .lnk { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: bottom; }
+  .pg-file { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .pg-acts { display: flex; gap: 6px; flex-wrap: wrap; flex: none; }
+  a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+
   /* two-pane reader (wiki, skills) */
   .reader { position: absolute; inset: 0; display: grid; grid-template-columns: 320px 1fr; }
   .reader[hidden] { display: none; }
@@ -590,6 +626,15 @@
     /* One header row, so the terminal gets the height; the session list shows each state anyway. */
     header { padding: 6px 10px; gap: 8px; flex-wrap: nowrap; }
     header h1 { font-size: 16px; white-space: nowrap; }
+    /* Search shrinks to its icon and opens across the top when tapped. */
+    .hsearch input { width: 34px; padding-right: 0; color: transparent; }
+    .hsearch input::placeholder { color: transparent; }
+    .hsearch input:focus { position: fixed; left: 10px; right: 10px; top: 8px; width: auto; z-index: 31; color: var(--text); padding-right: 10px; }
+    .hsearch input:focus::placeholder { color: var(--muted); }
+    .hsearch:focus-within .hs-ico { position: fixed; left: 19px; top: 24px; }
+    .hs-pop { position: fixed; left: 10px; right: 10px; top: 50px; width: auto; }
+    .pg-card { flex-wrap: wrap; }
+    .pg-acts { width: 100%; }
     header .chips { display: none; }
     .meters { min-width: 0; overflow: hidden; }
     nav.side { position: fixed; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); z-index: 45; transform: translateX(-105%); transition: transform .2s; box-shadow: 0 0 40px rgba(0,0,0,.4); }
@@ -612,6 +657,11 @@
   <div class="chips" id="chips"></div>
   <div class="spacer"></div>
   <div class="meters" id="meters"></div>
+  <div class="hsearch" id="hsearch">
+    <svg class="hs-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5 14 14"/></svg>
+    <input class="search" id="chatSearch" type="search" placeholder="Search all chats" autocomplete="off" aria-label="Search all chats" title="Search what was said in every chat">
+    <div class="hs-pop" id="hsPop" hidden></div>
+  </div>
 </header>
 
 <div class="layout">
@@ -625,6 +675,7 @@
     <button class="nav-item view" data-act="go" data-view="context" id="navContext" title="Context and usage"><span class="ico">◔</span><span class="nt">Context and usage</span></button>
     <button class="nav-item view" data-act="go" data-view="skills" id="navSkills" title="Skills"><span class="ico">✦</span><span class="nt">Skills</span><span class="num" id="skillsNum"></span></button>
     <button class="nav-item view" data-act="go" data-view="wiki" id="navWiki" title="Wiki"><span class="ico">❡</span><span class="nt">Wiki</span></button>
+    <button class="nav-item view" data-act="go" data-view="pages" id="navPages" title="Pages: web pages your chats made"><span class="ico">◫</span><span class="nt">Pages</span><span class="num" id="pagesNum"></span></button>
     <div class="side-h">Projects <button class="btn ghost" data-act="proj-new" title="New project">+</button></div>
     <div id="sideProjects"></div>
     <div class="side-h">Groups <button class="btn ghost" data-act="group-new" title="New group: sessions side by side that can message each other">+</button></div>
@@ -710,6 +761,19 @@
         <div class="r-items" id="wikiList"></div>
       </div>
       <div class="r-doc"><div class="wrap" id="wikiDoc"></div></div>
+    </section>
+
+    <section id="pagesView" class="view-pane" hidden>
+      <div class="wrap">
+        <h2>Pages <span class="count" id="pagesCount"></span><span class="right"><button class="btn ghost small" data-act="pages-refresh">Refresh</button></span></h2>
+        <p class="note">Web pages your chats made, so you can go back to them: pages Claude hosted for you on claude.ai (only you can open them unless you share them) and HTML files chats saved on this PC. New ones show up here by themselves.</p>
+        <div class="pg-tools">
+          <input class="search" id="pageSearch" type="search" placeholder="Filter by name, folder or chat" autocomplete="off">
+          <select class="search" id="pageKind" style="width:auto"><option value="">All pages</option><option value="hosted">Hosted on claude.ai</option><option value="local">On this PC</option></select>
+          <label class="switch"><input type="checkbox" id="pageHidden"> Show hidden</label>
+        </div>
+        <div id="pagesList" class="pg-list"></div>
+      </div>
     </section>
 
     <section id="termView" hidden>
@@ -969,7 +1033,7 @@ const STARTUP = MAC ? 'Start at login' : 'Start with Windows';
 let editing = null;    // sessionId being renamed; live cards are not redrawn while set
 let histLimit = 15;
 let offline = false;
-let view = 'overview'; // overview | context | skills | wiki | term | group
+let view = 'overview'; // overview | context | skills | wiki | pages | term | group
 let curGroup = null;   // group id on screen (view 'group')
 let projFilter = null; // project shown on the overview, null = every session
 let current = null;    // in-app terminal id on screen (view 'term')
@@ -1653,6 +1717,7 @@ function paneVisibility() {
   $('#contextView').hidden = view !== 'context';
   $('#skillsView').hidden = view !== 'skills';
   $('#wikiView').hidden = view !== 'wiki';
+  $('#pagesView').hidden = view !== 'pages';
   $('#termView').hidden = view !== 'term';
   $('#groupView').hidden = view !== 'group';
   $('#splitView').hidden = view !== 'split';
@@ -1684,6 +1749,9 @@ function go(v, arg) {
     if (arg) wikiSel = arg;
     setHash('wiki' + (wikiSel ? '/' + wikiSel : ''));
     loadWiki();
+  } else if (v === 'pages') {
+    setHash('pages');
+    loadPages();
   } else if (v === 'skills') {
     if (arg) skillSel = arg;
     setHash('skills' + (skillSel ? '/' + skillSel : ''));
@@ -1974,6 +2042,7 @@ function renderSide() {
   $('#navSplit').classList.toggle('active', view === 'split');
   $('#navSkills').classList.toggle('active', view === 'skills');
   $('#navWiki').classList.toggle('active', view === 'wiki');
+  $('#navPages').classList.toggle('active', view === 'pages');
   $('#skillsNum').textContent = skills ? skills.length : '';
 
   const everything = [...S.live, ...S.closed, ...S.history];
@@ -3602,6 +3671,150 @@ async function renderSkillDoc() {
     <div class="md">${md(f.text, q.length > 1 ? q : '')}</div>`;
 }
 
+// ---- opening a chat from search or a page ------------------------------------------------
+// Open in this app: go to it. Open in a terminal window: bring that window up. Closed: reopen it here.
+async function openChat(sid) {
+  const s = S && S.live.find((x) => x.sessionId === sid);
+  if (s && s.appId && S.terminals.list.some((t) => t.id === s.appId)) return show(s.appId);
+  if (s) return act('/api/focus', { sessionId: sid });
+  return openNew('/api/resume', { sessionId: sid }, 'Reopening…');
+}
+
+// ---- pages ------------------------------------------------------------------------------
+let pages = null;
+async function loadPages() {
+  if (!pages) $('#pagesList').html = '<div class="empty">Reading your chats… the first time takes a few seconds.</div>';
+  try { pages = (await api('/api/pages')).pages; } catch (e) { toast(e.message, true); pages = pages || []; }
+  renderPages();
+}
+
+function pageCard(p) {
+  const hosted = p.kind === 'hosted';
+  const title = hosted ? `<a class="pg-title" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>`
+    : ON_PHONE ? `<span class="pg-title">${esc(p.title)}</span>`
+    : `<button type="button" class="pg-title" data-act="page-open" data-id="${p.id}" title="Open in your browser">${esc(p.title)}</button>`;
+  const meta = [
+    `<span class="tag">${hosted ? (p.doc ? 'Doc' : 'Hosted') : 'On this PC'}</span>`,
+    p.at ? `<span title="${esc(new Date(p.at).toLocaleString())}">${p.versions > 1 ? 'updated' : 'made'} ${esc(ago(p.at))}</span>` : '',
+    p.versions > 1 ? `<span>${p.versions} versions</span>` : '',
+    p.sessionId ? `<span>from <button type="button" class="lnk" data-act="page-chat" data-sid="${esc(p.sessionId)}" title="Go to the chat that made it">${esc(p.chat || 'a chat')}</button></span>` : '',
+    !hosted && p.file ? `<span class="pg-file">${esc(home(p.file))}</span>` : '',
+  ].join('');
+  const acts = [
+    hosted ? `<a class="btn small primary" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open</a>`
+      : ON_PHONE ? '<span class="note">Open it on the PC</span>' : `<button type="button" class="btn small primary" data-act="page-open" data-id="${p.id}">Open</button>`,
+    hosted ? `<button type="button" class="btn small" data-act="page-copy" data-url="${esc(p.url)}">Copy link</button>` : '',
+    !hosted && !ON_PHONE ? `<button type="button" class="btn small" data-act="page-folder" data-id="${p.id}">Show in folder</button>` : '',
+    `<button type="button" class="btn small ghost" data-act="page-hide" data-id="${p.id}" data-v="${p.hidden ? '0' : '1'}">${p.hidden ? 'Unhide' : 'Hide'}</button>`,
+  ].join('');
+  return `<div class="pg-card${p.hidden ? ' off' : ''}"><div class="pg-ico" aria-hidden="true">${hosted ? (p.doc ? '📄' : '🌐') : '🖥'}</div>
+    <div class="pg-main">${title}${p.description ? `<div class="pg-desc">${esc(p.description)}</div>` : ''}<div class="pg-meta">${meta}</div></div>
+    <div class="pg-acts">${acts}</div></div>`;
+}
+
+function renderPages() {
+  if (!pages) return;
+  const q = $('#pageSearch').value.trim().toLowerCase();
+  const kind = $('#pageKind').value;
+  const showHidden = $('#pageHidden').checked;
+  const visible = pages.filter((p) => !p.hidden);
+  $('#pagesNum').textContent = visible.length || '';
+  const list = pages.filter((p) => (showHidden || !p.hidden) && (!kind || p.kind === kind) &&
+    (!q || [p.title, p.description, p.file, p.url, p.chat, p.cwd].some((x) => x && String(x).toLowerCase().includes(q))));
+  const hiddenN = pages.length - visible.length;
+  $('#pagesCount').textContent = list.length === visible.length || !visible.length ? String(visible.length || '') : `${list.length} of ${visible.length}`;
+  $('#pagesList').html = list.length ? list.map(pageCard).join('')
+    : `<div class="empty">${pages.length ? 'No page matches.' + (hiddenN && !showHidden ? ` ${hiddenN} hidden: tick Show hidden to see them.` : '') : 'No pages yet. When a chat makes a web page for you, or saves an .html file, it shows up here.'}</div>`;
+}
+
+// ---- search every chat ------------------------------------------------------------------
+let hsTimer = null;
+let hsSeq = 0;
+let hsSel = -1;
+let hsShown = '';
+function markWords(text, words) {
+  if (!words.length) return esc(text);
+  const re = new RegExp('(' + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  return String(text).split(re).map((part, i) => (i % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
+}
+
+async function runSearch() {
+  clearTimeout(hsTimer);
+  const q = $('#chatSearch').value.trim();
+  const pop = $('#hsPop');
+  if (!q) { pop.hidden = true; hsShown = ''; return; }
+  if (q === hsShown) { pop.hidden = false; placeSearchPop(); return; }
+  const seq = ++hsSeq;
+  pop.hidden = false;
+  if (!hsShown) pop.html = '<div class="hs-sum">Searching every chat… the first search reads them all and can take a few seconds.</div>';
+  placeSearchPop();
+  let r;
+  try {
+    [r] = await Promise.all([api('/api/search?q=' + encodeURIComponent(q)), pages ? null : api('/api/pages').then((x) => { pages = x.pages; }).catch(() => {})]);
+  } catch (e) { if (seq === hsSeq) pop.html = `<div class="hs-sum">${esc(e.message)}</div>`; return; }
+  if (seq !== hsSeq) return;
+  hsShown = q;
+  hsSel = -1;
+  const words = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))];
+  const n = r.results.length;
+  // Pages whose name, description or file has every word, above the chats.
+  const pm = (pages || []).filter((p) => !p.hidden && words.every((w) => [p.title, p.description, p.file, p.chat].join(' ').toLowerCase().includes(w))).slice(0, 5);
+  const pageItem = (p) => {
+    const inner = `<span class="nt"><b>${markWords(p.title, words)}</b><span class="tag">${p.kind === 'hosted' ? (p.doc ? 'Doc' : 'Hosted') : 'On this PC'}</span></span>
+      <span class="ns">${p.description ? markWords(p.description, words) : esc(p.file ? home(p.file) : p.url)}</span>`;
+    if (p.kind === 'hosted') return `<a class="hs-item" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Open the page">${inner}</a>`;
+    return ON_PHONE ? `<div class="hs-item">${inner}</div>` : `<button type="button" class="hs-item" data-act="page-open" data-id="${p.id}" title="Open in your browser">${inner}</button>`;
+  };
+  pop.html = (pm.length ? `<div class="hs-h">Pages</div>${pm.map(pageItem).join('')}<div class="hs-h">Chats</div>` : '') +
+    `<div class="hs-sum">${n ? `${n}${n >= 40 ? '+' : ''} chat${n === 1 ? '' : 's'} with ${esc(words.join(' and '))}` : `No chat has ${esc(words.join(' and '))}`} · ${r.chats} chats searched</div>` +
+    r.results.map((x) => {
+      const live = S && S.live.find((l) => l.sessionId === x.sessionId);
+      return `<button type="button" class="hs-item" data-act="hs-open" data-sid="${esc(x.sessionId)}" title="${live ? 'Go to this chat' : 'Reopen this chat'}">
+        <span class="nt"><b>${markWords(x.title || 'Untitled chat', words)}</b>${live ? '<span class="tag">open</span>' : ''}</span>
+        <span class="ns">${esc(home(x.cwd))}${x.when ? ' · ' + esc(ago(x.when)) : ''} · ${x.count} matching message${x.count === 1 ? '' : 's'}</span>
+        ${x.hits.map((h) => `<span class="hs-hit"><i>${h.role === 'you' ? 'You' : 'Claude'}:</i> ${markWords(h.text, words)}</span>`).join('')}
+      </button>`;
+    }).join('');
+}
+
+$('#chatSearch').addEventListener('input', () => { clearTimeout(hsTimer); hsTimer = setTimeout(runSearch, 300); });
+// Under the box and inside the window, wherever the header put the box.
+function placeSearchPop() {
+  const pop = $('#hsPop');
+  if (matchMedia('(max-width: 760px)').matches) { pop.style.left = pop.style.top = pop.style.width = pop.style.maxHeight = ''; return; }
+  const r = $('#chatSearch').getBoundingClientRect();
+  const w = Math.min(600, innerWidth - 24);
+  pop.style.width = w + 'px';
+  pop.style.left = Math.max(12, Math.min(r.right - w, innerWidth - w - 12)) + 'px';
+  pop.style.top = (r.bottom + 8) + 'px';
+  pop.style.maxHeight = Math.max(200, innerHeight - r.bottom - 24) + 'px';
+}
+addEventListener('resize', () => { if (!$('#hsPop').hidden) placeSearchPop(); });
+$('#chatSearch').addEventListener('focus', () => { if ($('#chatSearch').value.trim() && hsShown) { $('#hsPop').hidden = false; placeSearchPop(); } });
+$('#chatSearch').addEventListener('keydown', (e) => {
+  const items = [...document.querySelectorAll('#hsPop .hs-item')];
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (!$('#hsPop').hidden) $('#hsPop').hidden = true; else { e.target.value = ''; hsShown = ''; }
+    if (!e.target.value) e.target.blur();
+    return;
+  }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length && !$('#hsPop').hidden) {
+    e.preventDefault();
+    hsSel = (hsSel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((el, i) => el.classList.toggle('sel', i === hsSel));
+    items[hsSel].scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (hsSel >= 0 && items[hsSel] && e.target.value.trim() === hsShown) items[hsSel].click();
+    else runSearch();
+  }
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#hsearch')) $('#hsPop').hidden = true; });
+for (const id of ['#pageSearch', '#pageKind', '#pageHidden']) $(id).addEventListener('input', renderPages);
+
 // ---- wiki -----------------------------------------------------------------------------
 
 let wiki = null;
@@ -4045,6 +4258,17 @@ document.addEventListener('click', async (e) => {
     case 'skill': skillSel = id; setHash('skills/' + id); renderSkills(); $('#skillDoc').parentElement.scrollTop = 0; break;
     case 'wiki': wikiSel = id; setHash('wiki/' + id); renderWiki(); $('#wikiDoc').parentElement.scrollTop = 0; break;
     case 'wiki-link': followWikiLink(b.dataset.name); break;
+    case 'hs-open': $('#hsPop').hidden = true; $('#chatSearch').blur(); await openChat(b.dataset.sid); break;
+    case 'page-chat': await openChat(b.dataset.sid); break;
+    case 'page-open': await act('/api/paths/page', { id: b.dataset.id, how: 'open' }, 'Opening in your browser…'); break;
+    case 'page-folder': await act('/api/paths/page', { id: b.dataset.id, how: 'folder' }); break;
+    case 'page-copy': copyPlain(b.dataset.url, 'Link copied'); break;
+    case 'page-hide': {
+      const hide = b.dataset.v === '1';
+      if (await act('/api/pages/hide', { id: b.dataset.id, hidden: hide }, hide ? 'Hidden. Tick Show hidden to see it again.' : 'Back in the list')) loadPages();
+      break;
+    }
+    case 'pages-refresh': loadPages(); break;
     case 'wiki-refresh': loadWiki(true); break;
     case 'wiki-dirs': {
       const v = window.prompt('Wiki folders: full paths, separated by ; (every .md file directly inside each one is shown)', S.settings.wikiDirs.join('; '));
@@ -4127,6 +4351,7 @@ function route() {
   if ((m = /^p\/([0-9a-f-]{36})$/.exec(h)) && project(m[1])) return go('overview', m[1]);
   if ((m = /^(wiki|skills)(?:\/([0-9a-f]{12}))?$/.exec(h))) return go(m[1], m[2]);
   if (h === 'context') return go('context');
+  if (h === 'pages') return go('pages');
   if ((m = /^g\/([0-9a-f-]{36})$/.exec(h)) && groupById(m[1])) return go('group', m[1]);
   if (h === 'split') return go('split');
   go('overview');

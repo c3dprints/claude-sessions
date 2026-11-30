@@ -174,6 +174,95 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.strictEqual(again.publicKey(), firstKey, 'the key stays the same across restarts');
   });
 
+  await check('chat index: finds words in any chat, lists the pages chats made, reads only new lines again', async () => {
+    const { ChatIndex } = require('../lib/chatindex');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-ix-'));
+    const proj = path.join(dir, 'projects', 'C--site');
+    fs.mkdirSync(proj, { recursive: true });
+    const site = path.join(dir, 'site');
+    fs.mkdirSync(site);
+    const pageFile = path.join(site, 'stats.html');
+    fs.writeFileSync(pageFile, '<html><head><title>Shop &amp; Stats</title></head></html>');
+    const tplDir = path.join(dir, '.claude', 'skills', 'shop');
+    fs.mkdirSync(tplDir, { recursive: true });
+    fs.writeFileSync(path.join(tplDir, 'template.html'), '<title>__TITLE__</title>');
+    const scratch = path.join(dir, 'scratch.html');
+    fs.writeFileSync(scratch, '<title>Scratch</title>');
+    const L = (o) => JSON.stringify(o) + '\n';
+    const ts = (m) => new Date(Date.UTC(2026, 10, 1, 12, m)).toISOString();
+    const U = (content, m, extra = {}) => L({ parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content }, timestamp: ts(m), cwd: site, ...extra });
+    const A = (content, m) => L({ parentUuid: null, isSidechain: false, message: { role: 'assistant', content }, type: 'assistant', timestamp: ts(m) });
+    const S1 = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+    const f1 = path.join(proj, S1 + '.jsonl');
+    fs.writeFileSync(f1,
+      U('make a stats page for the printer farm', 1) +
+      A([{ type: 'text', text: 'Here is the plan for the Printer Farm stats.' }], 2) +
+      A([{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: pageFile, content: '<html>' } }], 3) +
+      A([{ type: 'tool_use', id: 'w2', name: 'Write', input: { file_path: path.join(tplDir, 'template.html'), content: 'x' } }], 3) +
+      A([{ type: 'tool_use', id: 'w3', name: 'Write', input: { file_path: scratch, content: 'x' } }], 3) +
+      A([{ type: 'tool_use', id: 'p1', name: 'Artifact', input: { action: 'publish', file_path: scratch, description: 'Farm numbers' } }], 4) +
+      U([{ type: 'tool_result', tool_use_id: 'p1', content: 'Published ' + scratch + ' at https://claude.ai/artifact/AbC123xyz (Version 1)' }], 5) +
+      A([{ type: 'tool_use', id: 'p2', name: 'Artifact', input: { action: 'publish', file_path: scratch } }], 6) +
+      U([{ type: 'tool_result', tool_use_id: 'p2', content: [{ type: 'text', text: 'Published again at https://claude.ai/artifact/AbC123xyz (Version 2)' }] }], 7) +
+      A([{ type: 'tool_use', id: 'p3', name: 'Artifact', input: { action: 'publish', file_path: scratch } }], 8) +
+      U([{ type: 'tool_result', tool_use_id: 'p3', is_error: true, content: 'refused: https://claude.ai/artifact/Bad999' }], 9) +
+      A([{ type: 'tool_use', id: 't1', name: 'Artifact', input: { type_url: 'https://claude.ai/artifact/TypeDocs1', title: 'Chopstick Box' } }], 10) +
+      U([{ type: 'tool_result', tool_use_id: 't1', content: 'Made from https://claude.ai/artifact/TypeDocs1: your new Artifact https://claude.ai/artifact/NewDoc55' }], 10) +
+      A([{ type: 'tool_use', id: 'l1', name: 'Artifact', input: { action: 'list' } }], 11) +
+      U([{ type: 'tool_result', tool_use_id: 'l1', content: '2 published artifacts' }], 11, { toolUseResult: { artifacts: [
+        { title: 'Farm Stats Live', url: 'https://claude.ai/artifact/AbC123xyz', updatedAt: ts(20), listedKind: 'web page, not a Doc' },
+        { title: 'Box Guide', url: 'https://claude.ai/artifact/Doc777', updatedAt: ts(15), listedKind: 'Docs' },
+      ] } }) +
+      U('subagent words zebra', 12, { isSidechain: true }) +
+      U('<command-name>/clear</command-name>', 13));
+    const ix = new ChatIndex(dir);
+    await ix.refresh(0);
+
+    const pages = ix.pages();
+    const byUrl = (u) => pages.find((p) => p.url === 'https://claude.ai/artifact/' + u);
+    const farm = byUrl('AbC123xyz');
+    assert.strictEqual(farm.title, 'Farm Stats Live', 'the title from the list of pages');
+    assert.strictEqual(farm.description, 'Farm numbers');
+    assert.strictEqual(farm.versions, 2, 'published twice; the refused one does not count');
+    assert.strictEqual(farm.sessionId, S1);
+    assert.strictEqual(farm.at, Date.parse(ts(20)));
+    assert.ok(!byUrl('Bad999'), 'a refused publish is not a page');
+    assert.ok(!byUrl('TypeDocs1'), 'the type it was made from is not a page');
+    assert.strictEqual(byUrl('NewDoc55').title, 'Chopstick Box');
+    const box = byUrl('Doc777');
+    assert.ok(box.doc && box.title === 'Box Guide' && box.sessionId === null, 'pages only a list named are kept too');
+    const locals = pages.filter((p) => p.kind === 'local');
+    assert.deepStrictEqual(locals.map((p) => [p.file, p.title]), [[pageFile, 'Shop & Stats']], 'not the published scratch file, not a skill template');
+    assert.strictEqual(pages.length, 4);
+
+    const r = ix.search('printer   FARM');
+    assert.strictEqual(r.length, 1);
+    assert.strictEqual(r[0].sessionId, S1);
+    assert.strictEqual(r[0].count, 2);
+    assert.strictEqual(r[0].cwd, site);
+    assert.ok(r[0].hits.some((h) => h.role === 'you') && r[0].hits.some((h) => h.role === 'claude'));
+    assert.deepStrictEqual(ix.search('zebra'), [], 'side chats are not searched');
+    assert.deepStrictEqual(ix.search('clear'), [], 'slash command wrappers are not searched');
+    assert.deepStrictEqual(ix.search('printer giraffe'), [], 'every word must be in the chat');
+    assert.strictEqual(ix.search('gizmo', { titleOf: () => 'Gizmo work' }).length, 1, 'the chat name counts');
+    assert.deepStrictEqual(ix.search('   '), []);
+
+    // New lines: read on the next refresh; a line still being written waits for its end.
+    fs.appendFileSync(f1, U('later words quokka', 30) + '{"type":"user","message":{"role":"user","content":"half pen');
+    await ix.refresh(0);
+    assert.strictEqual(ix.search('quokka').length, 1);
+    assert.strictEqual(ix.search('penguin').length, 0);
+    fs.appendFileSync(f1, 'guin"},"timestamp":"' + ts(31) + '"}\n');
+    await ix.refresh(0);
+    assert.strictEqual(ix.search('penguin').length, 1);
+    assert.strictEqual(ix.search('printer farm')[0].count, 2, 'old lines are not read twice');
+    assert.strictEqual(ix.pages().length, 4);
+    // A chat that is deleted leaves the index.
+    fs.unlinkSync(f1);
+    await ix.refresh(0);
+    assert.deepStrictEqual(ix.search('quokka'), []);
+  });
+
   await check('memory: a chat counts the programs it started, once each', () => {
     const sessions = require('../lib/sessions');
     const rows = sessions.parseProcRows('10,1,100\n11,10,50\n12,11,25\n13,1,999\n0,0,7\nbad line\n');
@@ -1191,6 +1280,58 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
         fs.rmSync(regFile, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H }).catch(() => {});
         await request(PORT, 'POST', '/api/closed/dismiss', { body: { sessionId: SN }, headers: H });
+      }
+    });
+
+    await check('http: Pages lists the pages chats made, Search finds words in any chat', async () => {
+      const proj = path.join(fx.dir, 'projects', 'C--pages');
+      fs.mkdirSync(proj, { recursive: true });
+      const html = path.join(fx.work, 'report.html');
+      fs.writeFileSync(html, '<title>Weekly Report</title>');
+      const SP = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+      const tf = path.join(proj, SP + '.jsonl');
+      const L = (o) => JSON.stringify(o) + '\n';
+      const now = new Date().toISOString();
+      fs.writeFileSync(tf,
+        L({ type: 'user', cwd: fx.work, timestamp: now, message: { role: 'user', content: 'build the weekly wombat report' } }) +
+        L({ type: 'assistant', timestamp: now, message: { role: 'assistant', content: [
+          { type: 'tool_use', id: 'h1', name: 'Write', input: { file_path: html, content: 'x' } },
+          { type: 'tool_use', id: 'h2', name: 'Artifact', input: { file_path: path.join(fx.work, 'gone.html'), title: 'Wombat Board' } }] } }) +
+        L({ type: 'user', timestamp: now, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'h2', content: 'Published at https://claude.ai/artifact/Wombat42' }] } }));
+      try {
+        const pg = await until(async () => {
+          const l = (await request(PORT, 'GET', '/api/pages')).json.pages;
+          return l.some((p) => p.url === 'https://claude.ai/artifact/Wombat42') && l.some((p) => p.file === html) && l;
+        }, 15000);
+        const hosted = pg.find((p) => p.url === 'https://claude.ai/artifact/Wombat42');
+        assert.strictEqual(hosted.title, 'Wombat Board');
+        assert.strictEqual(hosted.chat, 'build the weekly wombat report', 'the chat that made it, by name');
+        const local = pg.find((p) => p.file === html);
+        assert.strictEqual(local.title, 'Weekly Report');
+        assert.strictEqual(local.kind, 'local');
+
+        assert.strictEqual((await request(PORT, 'POST', '/api/pages/hide', { body: { id: hosted.id }, headers: H })).status, 200);
+        assert.ok((await request(PORT, 'GET', '/api/pages')).json.pages.find((p) => p.id === hosted.id).hidden);
+        await request(PORT, 'POST', '/api/pages/hide', { body: { id: hosted.id, hidden: false }, headers: H });
+        assert.ok(!(await request(PORT, 'GET', '/api/pages')).json.pages.find((p) => p.id === hosted.id).hidden);
+        assert.strictEqual((await request(PORT, 'POST', '/api/pages/hide', { body: { id: '../x' }, headers: H })).status, 400);
+
+        // Only a page from the list opens, and only while its file is there.
+        const op = await request(PORT, 'POST', '/api/paths/page', { body: { id: local.id }, headers: H });
+        assert.strictEqual(op.json.path, html);
+        assert.strictEqual(op.json.how, 'open');
+        assert.strictEqual((await request(PORT, 'POST', '/api/paths/page', { body: { id: local.id, how: 'folder' }, headers: H })).json.how, 'folder');
+        assert.strictEqual((await request(PORT, 'POST', '/api/paths/page', { body: { id: hosted.id }, headers: H })).status, 404);
+        assert.strictEqual((await request(PORT, 'POST', '/api/paths/page', { body: { id: 'C:\\Windows\\win.ini' }, headers: H })).status, 404);
+
+        const sr = (await request(PORT, 'GET', '/api/search?q=' + encodeURIComponent('Wombat WEEKLY'))).json;
+        assert.strictEqual(sr.results.length, 1);
+        assert.strictEqual(sr.results[0].sessionId, SP);
+        assert.strictEqual(sr.results[0].title, 'build the weekly wombat report');
+        assert.match(sr.results[0].hits[0].text, /weekly wombat/);
+        assert.deepStrictEqual((await request(PORT, 'GET', '/api/search?q=')).json.results, []);
+      } finally {
+        fs.rmSync(tf, { force: true });
       }
     });
 

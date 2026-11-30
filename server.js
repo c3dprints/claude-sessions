@@ -26,6 +26,7 @@ const { HostClient } = require('./lib/hostclient');
 const platform = require('./lib/platform');
 const remoteLib = require('./lib/remote');
 const webpush = require('./lib/webpush');
+const { ChatIndex } = require('./lib/chatindex');
 const { giveWindowIcon } = require('./lib/windowicon');
 const teams = require('./lib/teams');
 const trustprompt = require('./lib/trustprompt');
@@ -51,6 +52,10 @@ const TEST_MODE = process.env.CS_TEST === '1';
 const store = new Store(DATA_DIR);
 const remote = new remoteLib.Remote(DATA_DIR);
 const push = new webpush.Push(DATA_DIR);
+// Every saved chat's words and the pages chats made, for Search and Pages. Read once soon after
+// start so the first search is quick, then only what is new.
+const chatIndex = new ChatIndex(CLAUDE_DIR);
+setTimeout(() => chatIndex.refresh().catch(() => {}), TEST_MODE ? 500 : 15000).unref();
 // Tests point phone access at a spare loopback address instead of asking Tailscale.
 const REMOTE_IP_OVERRIDE = process.env.CS_REMOTE_IP || null;
 const host = new HostClient({ dataDir: DATA_DIR, pipe: process.env.CS_HOST_PIPE });
@@ -415,7 +420,15 @@ const wikiCache = cached(20000, () => library.wiki({
   wikiDirs: store.state.settings.wikiDirs,
   folders: [os.homedir(), ...knownProjectFolders()],
 }));
-const allCache = cached(30000, () => sessions.history(CLAUDE_DIR, { days: 36500, limit: 2000 }));
+// A chat's name as the lists show it: your nickname, else Claude's title, else what you first asked.
+function chatTitle(sessionId, file) {
+  if (store.state.nicknames[sessionId]) return store.state.nicknames[sessionId];
+  const f = file || sessions.findTranscript(CLAUDE_DIR, sessionId);
+  const i = f ? sessions.readTranscriptInfo(f) : null;
+  return i ? i.title || i.firstPrompt || null : null;
+}
+
+const allCache = cached(30000,() => sessions.history(CLAUDE_DIR, { days: 36500, limit: 2000 }));
 const skillsCache = cached(30000, () => library.skills({ claudeDir: CLAUDE_DIR, folders: knownProjectFolders() }));
 
 function contextBrief(s) {
@@ -1476,6 +1489,45 @@ const routes = {
       .map((d) => d.name).sort((x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' })).slice(0, 300)
       .map((name) => ({ name, path: path.join(dir, name) }));
     return { dir, subs };
+  },
+
+  // ---- search every chat, and the pages chats made
+  'GET /api/search': async (b, url) => {
+    const q = String(url.searchParams.get('q') || '').trim().slice(0, 200);
+    const t0 = Date.now();
+    await chatIndex.refresh(3000);
+    const results = q ? chatIndex.search(q, { limit: 40, titleOf: chatTitle }) : [];
+    return { q, results, chats: chatIndex.files.size, ms: Date.now() - t0 };
+  },
+
+  'GET /api/pages': async () => {
+    await chatIndex.refresh(3000);
+    const hidden = store.state.pagesHidden || {};
+    return { pages: chatIndex.pages().map((p) => ({ ...p, hidden: !!hidden[p.id], chat: p.sessionId ? chatTitle(p.sessionId) : null })) };
+  },
+
+  'POST /api/pages/hide': (b) => {
+    const id = String(b.id || '');
+    if (!/^[0-9a-f]{12}$/.test(id)) throw fail(400, 'bad page id');
+    const hidden = store.state.pagesHidden || (store.state.pagesHidden = {});
+    if (b.hidden === false) delete hidden[id];
+    else {
+      hidden[id] = Date.now();
+      const ids = Object.keys(hidden);
+      if (ids.length > 1000) for (const old of ids.sort((x, y) => hidden[x] - hidden[y]).slice(0, ids.length - 1000)) delete hidden[old];
+    }
+    store.save();
+    return { ok: true };
+  },
+
+  // A page saved on this PC: opens in the default browser, or its folder in Explorer (PC only, like every /api/paths/ call).
+  'POST /api/paths/page': (b) => {
+    const p = chatIndex.pages().find((x) => x.id === b.id && x.file);
+    if (!p || !fs.existsSync(p.file)) throw fail(404, 'that page is not on this PC any more');
+    const how = b.how === 'folder' ? 'folder' : 'open';
+    if (TEST_MODE) return { ok: true, test: true, how, path: p.file };
+    if (how === 'folder') paths.reveal(p.file); else paths.openFile(p.file);
+    return { ok: true, how, path: p.file };
   },
 
   'GET /api/wiki': async (b, url) => {

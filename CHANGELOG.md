@@ -2,6 +2,11 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.35 (2026-11-30)
+
+- **Search all chats** (top right): finds the words in what you and Claude said in every saved chat. Each chat shows its matching lines with the words marked; click one to go to it, or reopen it if it is closed. Pages that match show above the chats. Arrow keys and Enter work too.
+- **Pages** (under Wiki): every web page your chats made, so you can go back to them. Pages Claude hosted for you on claude.ai (with Open and Copy link), Docs, and HTML files chats saved on this PC (Open in your browser, Show in folder). Each one says when it was made or updated and links to the chat that made it. Filter, and Hide the ones you do not need.
+
 ## 1.5.34 (2026-11-29)
 
 - **Notifications** (Settings): when a chat finishes, and when a chat needs you (a question or a permission). Each kind has its own switch.
