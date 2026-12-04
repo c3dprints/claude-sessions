@@ -1479,6 +1479,14 @@ const routes = {
     return { ok: true, path: full };
   },
 
+  // Opens a web link in the default browser (PC only, like every /api/paths/ call).
+  'POST /api/paths/url': (b) => {
+    const href = paths.webUrl(b.url);
+    if (!href) throw fail(400, 'that is not a web link');
+    if (!TEST_MODE) paths.openUrl(href);
+    return { ok: true, url: href };
+  },
+
   // The folders inside one a new chat may start in, for the project page's folder picker.
   'GET /api/folders': (b, url) => {
     const dir = url.searchParams.get('dir') || '';

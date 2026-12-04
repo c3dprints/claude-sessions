@@ -1408,6 +1408,28 @@ async function openPath(p, cwd) {
   } catch (e) { toast(e.message, true); }
 }
 
+// Web links open in the default browser, whichever browser shows this app (PC only).
+async function openWeb(url) {
+  if (!/^https?:\/\//i.test(url)) return;
+  if (ON_PHONE) { window.open(url, '_blank', 'noopener'); return; }
+  try { await api('/api/paths/url', { url }); } catch (e) { toast(e.message, true); }
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[target="_blank"][href]');
+  if (!a || ON_PHONE || !/^https?:$/.test(a.protocol)) return;
+  e.preventDefault();
+  openWeb(a.href);
+});
+
+// Web addresses written out in terminal text, less the punctuation that ends a sentence.
+function webLinks(text) {
+  return [...text.matchAll(/https?:\/\/[^\s"'`<>|]+/gi)].map((m) => {
+    let u = m[0].replace(/[.,;:!?*\]}]+$/, '');
+    while (u.endsWith(')') && u.split(')').length > u.split('(').length) u = u.slice(0, -1).replace(/[.,;:!?*]+$/, '');
+    return { start: m.index, len: u.length, web: true };
+  });
+}
+
 // Paths Claude prints become links that open their folder. The server says which text
 // is a path that exists; a line wrapped over several rows is asked about as one line.
 const pathCache = new Map(); // cwd + line -> [{ start, len }]
@@ -1434,22 +1456,23 @@ function pathLinks(term, id) {
         for (const x of rows) if (x.at <= off) row = x;
         return { x: off - row.at + 1, y: row.r + 1 };
       };
-      const make = (found) => done(found.length ? found.map((f) => {
+      const webs = webLinks(text);
+      const make = (paths) => { const found = [...webs, ...paths]; done(found.length ? found.map((f) => {
         const p = text.substr(f.start, f.len);
         return {
           range: { start: at(f.start), end: at(f.start + f.len - 1) },
           text: p,
           decorations: { pointerCursor: true, underline: true },
-          activate: () => openPath(p, cwd),
+          activate: () => (f.web ? openWeb(p) : openPath(p, cwd)),
         };
-      }) : undefined);
+      }) : undefined); };
       const key = cwd + '\n' + text;
       if (pathCache.has(key)) return make(pathCache.get(key));
       api('/api/paths/find', { line: text, cwd }).then((r) => {
         if (pathCache.size > 500) pathCache.clear();
         pathCache.set(key, r.links);
         make(r.links);
-      }).catch(() => done(undefined));
+      }).catch(() => make([]));
     },
   };
 }
@@ -1466,6 +1489,7 @@ function getTerm(id) {
     cursorBlink: true,
     scrollback: 10000,
     theme: xtermTheme(look.terminal),
+    linkHandler: { activate: (e, uri) => openWeb(uri) },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);

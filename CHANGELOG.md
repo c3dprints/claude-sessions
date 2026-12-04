@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.36 (2026-12-03)
+
+- **Web links open in your default browser.** A link in a chat, on a card or on a page now opens in the browser your computer uses, even when this app's window is a different one. Web addresses written out in a chat can be clicked too.
+
 ## 1.5.35 (2026-11-30)
 
 - **Search all chats** (top right): finds the words in what you and Claude said in every saved chat. Each chat shows its matching lines with the words marked; click one to go to it, or reopen it if it is closed. Pages that match show above the chats. Arrow keys and Enter work too.

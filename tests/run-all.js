@@ -864,6 +864,11 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     await check('http: a path in terminal text is found and opened (not in test mode)', async () => {
       const f = await request(PORT, 'POST', '/api/paths/find', { body: { line: `cd ${fx.work} now`, cwd: fx.work }, headers: H });
       assert.deepStrictEqual(f.json.links, [{ start: 3, len: fx.work.length }]);
+      const w = await request(PORT, 'POST', '/api/paths/url', { body: { url: 'https://example.com/a?b=1&c=2' }, headers: H });
+      assert.strictEqual(w.status, 200);
+      for (const bad of ['file:///c:/windows', 'javascript:alert(1)', 'calc.exe', '']) {
+        assert.strictEqual((await request(PORT, 'POST', '/api/paths/url', { body: { url: bad }, headers: H })).status, 400);
+      }
       const o = await request(PORT, 'POST', '/api/paths/open', { body: { path: fx.work }, headers: H });
       assert.strictEqual(o.status, 200, JSON.stringify(o.json));
       assert.strictEqual(o.json.path, fx.work);
