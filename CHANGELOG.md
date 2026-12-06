@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.37 (2026-12-06)
+
+- **Upload image** above the chat: pick one image or many at once and they go into the prompt. On a phone, **＋ Image** at the start of the key row opens the photo picker. Big phone photos are shrunk to 2400 px (Claude scales them down anyway) so they send quickly over Tailscale, and HEIC or AVIF photos are turned into JPEG. If one image fails, the rest still go in, and the message says which one failed and why.
+
 ## 1.5.36 (2026-12-03)
 
 - **Web links open in your default browser.** A link in a chat, on a card or on a page now opens in the browser your computer uses, even when this app's window is a different one. Web addresses written out in a chat can be clicked too.

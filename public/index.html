@@ -614,6 +614,8 @@
   .keybar { display: none; gap: 6px; padding: 6px 8px; overflow-x: auto; background: var(--surface); border-top: 1px solid var(--border); }
   .keybar button { flex: none; min-width: 44px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: 13px ui-monospace, Consolas, monospace; touch-action: manipulation; }
   @media (pointer: coarse) { .keybar { display: flex; } }
+  .keybar .kb-img { color: var(--accent); border-color: var(--accent); font-family: inherit; font-weight: 600; }
+  .img-up { display: inline-flex; align-items: center; gap: 6px; }
   @media (max-width: 1000px) {
     .reader { grid-template-columns: 250px 1fr; }
     .ctx-main { grid-template-columns: 1fr; }
@@ -784,13 +786,14 @@
         <span id="tProj"></span>
         <span class="spacer"></span>
         <span id="tCtx"></span>
-        <button class="btn small ghost" data-act="img-pick" title="Add images to the prompt. You can also paste them, or drop image files on the terminal.">+ Image</button>
-        <input type="file" id="imgFile" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+        <button class="btn small img-up" data-act="img-pick" title="Pick one or more images to add to the prompt. You can also paste them, or drop image files on the terminal."><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4-4 3 3 4-5 5 6M4 5h16v14H4zM9 9.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>Upload image</button>
+        <input type="file" id="imgFile" accept="image/*" multiple hidden>
         <span id="tEnd"></span>
       </div>
       <div class="host-warn" id="hostWarn" hidden></div>
       <div id="termStack"></div>
       <div class="keybar" id="keybar" aria-label="Keys">
+        <button type="button" class="kb-img" data-act="img-pick" title="Upload images">＋ Image</button>
         <button type="button" data-key="esc">Esc</button>
         <button type="button" data-key="tab">Tab</button>
         <button type="button" data-key="stab" title="Shift+Tab">⇧Tab</button>
@@ -1584,23 +1587,60 @@ function touchScroll(term, el, id) {
 }
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMG_MAX_SIDE = 2400;          // Claude scales images down anyway; a phone photo is 4000+ px
+const IMG_SHRINK_OVER = 4 * 1048576; // and several MB, which is slow to send over Tailscale
+const IMG_MAX_COUNT = 20;
+// A phone photo (big, or HEIC/AVIF/BMP that Claude cannot take) is redrawn as a JPEG of
+// at most IMG_MAX_SIDE px. Screenshots and small images go up untouched. Null when the
+// browser cannot draw it either.
+async function imageForUpload(f) {
+  if (IMAGE_TYPES.includes(f.type) && f.size <= IMG_SHRINK_OVER) return f;
+  if (f.type === 'image/gif' && f.size <= 15 * 1048576) return f; // keep the animation
+  let bmp;
+  try { bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch { return IMAGE_TYPES.includes(f.type) ? f : null; }
+  const k = Math.min(1, IMG_MAX_SIDE / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; // a see-through PNG turned JPEG gets white, not black
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close && bmp.close();
+  const out = await new Promise((resolve) => c.toBlob(resolve, 'image/jpeg', 0.9));
+  if (!out) return IMAGE_TYPES.includes(f.type) ? f : null;
+  return IMAGE_TYPES.includes(f.type) && out.size >= f.size ? f : out;
+}
+function fileBase64(f) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(new Error('could not read the image'));
+    r.readAsDataURL(f);
+  });
+}
 async function uploadImages(id, files) {
-  const imgs = files.filter((f) => IMAGE_TYPES.includes(f.type));
-  if (!imgs.length) return toast('Only PNG, JPEG, GIF and WebP images can be added', true);
-  for (const f of imgs) {
-    if (f.size > 15 * 1048576) { toast(`${f.name || 'That image'} is over 15 MB`, true); continue; }
-    toast(imgs.length > 1 ? `Adding ${f.name}…` : 'Adding image…');
+  let imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|heic|heif|avif|bmp)$/i.test(f.name || ''));
+  if (!imgs.length) return toast('Pick image files (photos or screenshots)', true);
+  if (imgs.length > IMG_MAX_COUNT) { toast(`Adding the first ${IMG_MAX_COUNT} images`, true); imgs = imgs.slice(0, IMG_MAX_COUNT); }
+  let added = 0;
+  const failed = [];
+  for (const [i, f] of imgs.entries()) {
+    const name = f.name || 'image';
+    toast(imgs.length > 1 ? `Adding image ${i + 1} of ${imgs.length}…` : 'Adding image…');
     try {
-      const data = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(',')[1] || '');
-        r.onerror = () => reject(new Error('could not read the image'));
-        r.readAsDataURL(f);
-      });
-      await api('/api/term/image', { id, name: f.name || '', data });
-    } catch (e) { toast(e.message, true); return; }
+      const up = await imageForUpload(f);
+      if (!up) { failed.push(`${name} (this browser cannot read that kind of image)`); continue; }
+      if (up.size > 15 * 1048576) { failed.push(`${name} (over 15 MB)`); continue; }
+      await api('/api/term/image', { id, name, data: await fileBase64(up) });
+      added++;
+    } catch (e) {
+      failed.push(`${name} (${e.message})`);
+      if (!terms.has(id)) break; // the chat closed: the rest would fail the same way
+    }
   }
-  toast(imgs.length > 1 ? `${imgs.length} images added to the prompt` : 'Image added to the prompt');
+  if (failed.length) toast(`${added ? `${added} added. ` : ''}Not added: ${failed.join(', ')}`, true);
+  else toast(added > 1 ? `${added} images added to the prompt` : 'Image added to the prompt');
   const t = terms.get(id);
   if (t) t.term.focus();
 }
