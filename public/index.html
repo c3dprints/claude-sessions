@@ -916,7 +916,7 @@
     <section class="set-sec">
       <h4>Updates</h4>
       <div class="upd-line" id="update"></div>
-      <label class="switch"><input type="checkbox" id="optAuto"> Install updates by themselves while the app is closed (with it open, it asks first)</label>
+      <label class="switch"><input type="checkbox" id="optAuto"> Install updates by themselves and restart the app (sessions keep running; open windows reload to the new version)</label>
       <label class="switch"><input type="checkbox" id="optStartup"> <span id="optStartupLabel">Start with Windows</span></label>
       <p class="note">Installing restarts only the dashboard. Sessions in the app keep running.</p>
     </section>
@@ -2694,6 +2694,16 @@ function showUpdate(force) {
   if (ON_PHONE || !u.available || u.mode !== 'release' || updInstalling) return;
   const dlg = $('#updDlg');
   if (dlg.open) return;
+  // Automatic updates: no question, it installs, restarts and reloads with the progress bar showing.
+  if (!force && S.settings.autoUpdate) {
+    if (document.querySelector('dialog[open]')) return; // not over Settings or another window; next render
+    dlg.dataset.kind = 'ready';
+    $('#updTitle').textContent = `Updating to ${u.latest}`;
+    $('#updNotes').innerHTML = notesHtml(u.notes);
+    dlg.showModal();
+    installUpdate();
+    return;
+  }
   const later = LS.get('cs-upd-later');
   if (!force && later && later.v === u.latest && Date.now() - later.at < LATER_MS) return;
   if (document.querySelector('dialog[open]')) { if (!force) return; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
@@ -3945,8 +3955,12 @@ function followWikiLink(name) {
 
 // ---- render loop ------------------------------------------------------------------------
 
+let pageVersion = null; // the version this page was loaded from
 function render() {
   if (!S) return;
+  // The app updated under this page (it installed by itself, or from another window): load the new page.
+  if (!pageVersion) pageVersion = S.app.version;
+  else if (S.app.version !== pageVersion && !updInstalling) { pageVersion = S.app.version; location.reload(); return; }
   renderHeader();
   renderSide();
   renderUpdIcon();

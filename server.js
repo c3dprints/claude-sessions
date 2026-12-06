@@ -37,7 +37,7 @@ const APP_DIR = __dirname;
 const CLAUDE_DIR = process.env.CS_CLAUDE_DIR || path.join(os.homedir(), '.claude');
 const DATA_DIR = platform.dataDir();
 const POLL_MS = 3000;
-const UPDATE_EVERY_MS = 6 * 3600000;
+const UPDATE_EVERY_MS = 3600000;
 const HISTORY_TTL_MS = 15000;
 const MAX_BODY = 256 * 1024; // pastes into a terminal can be large
 const MAX_IMAGE = 15 * 1048576; // an image added to a prompt; it arrives as base64, a third bigger
@@ -883,8 +883,8 @@ async function checkForUpdate() {
     try { u.notes = await updater.notes(APP_DIR, pkg.version, u.latest); } catch { u.notes = []; }
   }
   store.save();
-  // With the dashboard open the page asks first (What's changed, then OK); the
-  // automatic install is for when nobody is looking.
+  // With the dashboard open the page runs the install itself, so it can show the progress
+  // and reload (with automatic updates off it asks first); otherwise the server does it.
   const watched = Date.now() - lastDashboardAt < 20000;
   if (u.available && store.state.settings.autoUpdate && u.mode === 'release' && !watched) {
     installUpdate(store.state.update.latest).catch((e) => log(`auto update failed: ${e.message}`));

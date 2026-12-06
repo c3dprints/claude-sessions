@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.38 (2026-12-06)
+
+- **Updates can install and restart by themselves**, even with the app open. With **Install updates by themselves and restart the app** on in Settings, a new version installs without asking: an open window shows the progress bar and reloads, and phones reload to the new version too. Sessions keep running. The app now looks for updates every hour instead of every 6.
+
 ## 1.5.37 (2026-12-06)
 
 - **Upload image** above the chat: pick one image or many at once and they go into the prompt. On a phone, **＋ Image** at the start of the key row opens the photo picker. Big phone photos are shrunk to 2400 px (Claude scales them down anyway) so they send quickly over Tailscale, and HEIC or AVIF photos are turned into JPEG. If one image fails, the rest still go in, and the message says which one failed and why.
