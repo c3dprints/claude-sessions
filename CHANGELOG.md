@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.41 (2026-12-09)
+
+- **Trusting folders works again with Claude Code 2.1.341.** The newest Claude Code writes "enter to confirm" in lower case on its "trust this folder?" question, so the Trust folders automatically setting stopped spotting it and new chats in a new folder sat waiting. It answers it again.
+
 ## 1.5.40 (2026-12-09)
 
 - **Automatic updates no longer get stuck.** An open "Updated to" window used to stop the next update from installing by itself. Now the update replaces that window, and if an open app window has not installed it within 90 seconds (another window is open, or the tab is asleep), the PC installs it on its own.

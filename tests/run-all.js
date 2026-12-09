@@ -395,6 +395,10 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.strictEqual(trustprompt.keyFor(u), '\x1b[B');
     u.feed('\x1b[14;2H \x1b[15;2H>');
     assert.strictEqual(trustprompt.keyFor(u), '\r');
+    // Claude Code 2.1.341 writes the hint in lower case.
+    const w = new trustprompt.Screen();
+    w.feed('\x1b[14;2H> No, exit\x1b[15;4HYes, I trust this folder\x1b[17;2Henter to confirm · esc to cancel');
+    assert.strictEqual(trustprompt.keyFor(w), '\x1b[B');
   });
 
   await check('tasklist parsing keeps only claude.exe', () => {
