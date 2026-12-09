@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.39 (2026-12-09)
+
+- **Right-click a project** in the sidebar (long-press on a phone) for Open, Rename…, Edit project… and Delete project. Rename changes the name right there in the menu: type it and press Enter. Delete asks for a second click, and only the project goes; its sessions keep running and stay in your lists.
+
 ## 1.5.38 (2026-12-06)
 
 - **Updates can install and restart by themselves**, even with the app open. With **Install updates by themselves and restart the app** on in Settings, a new version installs without asking: an open window shows the progress bar and reloads, and phones reload to the new version too. Sessions keep running. The app now looks for updates every hour instead of every 6.

@@ -149,6 +149,10 @@
   #pmenu[hidden] { display: none; }
   #pmenu button.danger { color: var(--danger, #e5534b); }
   #pmenu button:disabled { opacity: .45; cursor: default; background: none; }
+  #pmenu .pm-rename { display: flex; gap: 6px; padding: 4px 8px 6px; }
+  #pmenu .pm-rename input { flex: 1; min-width: 160px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; }
+  #pmenu .pm-rename button { width: auto; }
+  #pmenu .hint .pdot { display: inline-block; margin-right: 6px; vertical-align: middle; }
   #pmenu .k { margin-left: auto; color: var(--muted); font-size: 11.5px; }
   #arcWrap summary { list-style: none; cursor: pointer; }
   #arcWrap summary::-webkit-details-marker { display: none; }
@@ -2119,7 +2123,7 @@ function renderSide() {
       : `${everything.filter((s) => s.project === p.id).length} recent`;
     return `<button class="nav-item${view === 'overview' && projFilter === p.id ? ' active' : ''}" data-act="go" data-view="overview" data-arg="${esc(p.id)}" data-drop-pid="${esc(p.id)}" title="${esc(p.name)} · ${esc(sub)}">
       <span class="pdot" style="background:${esc(p.color)};margin-top:4px"></span>${mono(p.name, 'sq', p.color)}<span><span class="nt">${esc(p.name)}</span><span class="ns">${sub}</span></span></button>`;
-  }).join('') + (S.projects.length ? '<div class="side-hint">Drag any session onto a project to put it there.</div>' : '') || '<div class="side-empty">Group sessions by what they are for. Use + to make one.</div>';
+  }).join('') + (S.projects.length ? '<div class="side-hint">Drag any session onto a project to put it there. Right-click a project to rename or delete it.</div>' : '') || '<div class="side-empty">Group sessions by what they are for. Use + to make one.</div>';
 
   const appItems = S.terminals.list.map((t) => {
     const s = S.live.find((x) => x.appId === t.id);
@@ -2335,7 +2339,56 @@ function removeGroupItem(g) {
     : `<button data-act="cm" data-op="g-remove" class="danger" title="Only the group goes; its chats keep running and stay in your lists">Remove group${cmFor.sid || cmFor.tid ? ` “${esc(g.name)}”` : ''}</button>`;
 }
 
+// The menu on a project in the sidebar: open, rename in place, edit, delete.
+function openPrjMenu(x, y, pid) {
+  cmFor = { pid, armed: null, x, y };
+  renderCmenu();
+}
+
+function renderPrjMenu(sub) {
+  const p = project(cmFor.pid);
+  if (!p) return closePmenu();
+  const n = [...S.live, ...S.closed, ...S.history].filter((s) => s.project === p.id).length;
+  if (sub === 'rename') {
+    placeCmenu(`<div class="hint">Rename project</div>
+      <div class="pm-rename"><input type="text" id="pmRename" maxlength="60" autocomplete="off" value="${esc(p.name)}">
+      <button class="btn primary small" data-act="cm" data-op="p-rename-save">Save</button></div>`);
+    const inp = $('#pmRename');
+    inp.focus();
+    inp.select();
+    return;
+  }
+  const item = (op, text, extra = '') => `<button data-act="cm" data-op="${op}"${extra}>${text}</button>`;
+  placeCmenu(`<div class="hint"><span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)} · ${n} session${n === 1 ? '' : 's'}</div>`
+    + item('p-open', 'Open') + item('p-rename', 'Rename…') + item('p-edit', 'Edit project…', ' title="Name, color and the folders that put sessions in it"')
+    + '<hr>' + (cmFor.armed === 'p-delete'
+      ? item('p-delete', '<b>Click again to delete it</b>', ' class="danger"')
+      : item('p-delete', 'Delete project', ' class="danger" title="Only the project goes; its sessions keep running and stay in your lists"')));
+}
+
+async function prjMenuAction(op) {
+  const p = project(cmFor.pid);
+  if (!p) return closePmenu();
+  if (op === 'p-rename') return renderPrjMenu('rename');
+  if (op === 'p-delete' && cmFor.armed !== op) { cmFor.armed = op; renderPrjMenu(); return; }
+  if (op === 'p-rename-save') {
+    const name = $('#pmRename').value.trim();
+    if (!name) return toast('Give it a name', true);
+    closePmenu();
+    if (name !== p.name) await act('/api/projects/save', { id: p.id, name, color: p.color, folders: p.folders }, `Renamed to ${name}`);
+    return;
+  }
+  closePmenu();
+  if (op === 'p-open') go('overview', p.id);
+  else if (op === 'p-edit') openProjEditor(p);
+  else if (op === 'p-delete') {
+    const r = await act('/api/projects/delete', { id: p.id }, `Deleted ${p.name}; its sessions are untouched`);
+    if (r && projFilter === p.id) go('overview');
+  }
+}
+
 function renderCmenu(sub) {
+  if (cmFor.pid) return renderPrjMenu(sub);
   if (cmFor.gid && !cmFor.sid && !cmFor.tid) {
     const g = groupById(cmFor.gid);
     if (!g) return closePmenu();
@@ -2410,6 +2463,12 @@ document.addEventListener('contextmenu', (e) => {
     openGmenu(e.clientX, e.clientY, ge.dataset.arg);
     return;
   }
+  const pe = e.target.closest('#sideProjects [data-drop-pid]');
+  if (pe) {
+    e.preventDefault();
+    openPrjMenu(e.clientX, e.clientY, pe.dataset.dropPid);
+    return;
+  }
   const el =e.target.closest('nav.side [data-sid], nav.side [data-tid], #live [data-sid], #closed [data-sid], #history [data-sid], #arc [data-sid], #gPanes [data-tid]');
   if (!el) return;
   const sid = el.dataset.sid || (el.closest('[data-sid]') || {}).dataset?.sid || null;
@@ -2419,6 +2478,7 @@ document.addEventListener('contextmenu', (e) => {
 });
 
 async function cmenuAction(op) {
+  if (cmFor.pid) return prjMenuAction(op);
   const { sid, tid, gid } = cmFor;
   if (op.startsWith('g-')) {
     if (op === 'g-remove' && cmFor.armed !== op) { cmFor.armed = op; renderCmenu(); return; }
@@ -4362,6 +4422,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePmenu();
   if (e.target.id === 'projAdd' && e.key === 'Enter') { e.preventDefault(); $('[data-act="proj-add"]').click(); return; }
   if (e.target.id === 'projName' && e.key === 'Enter') { e.preventDefault(); $('[data-act="proj-save"]').click(); return; }
+  if (e.target.id === 'pmRename' && (e.key === 'Enter' || e.key === 'Escape')) {
+    e.preventDefault();
+    if (e.key === 'Enter') $('[data-op="p-rename-save"]').click(); else closePmenu();
+    return;
+  }
   const inp = e.target.closest && e.target.closest('.rename');
   if (!inp) return;
   if (e.key === 'Enter') saveRename(inp);
