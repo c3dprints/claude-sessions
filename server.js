@@ -886,8 +886,16 @@ async function checkForUpdate() {
   // With the dashboard open the page runs the install itself, so it can show the progress
   // and reload (with automatic updates off it asks first); otherwise the server does it.
   const watched = Date.now() - lastDashboardAt < 20000;
-  if (u.available && store.state.settings.autoUpdate && u.mode === 'release' && !watched) {
-    installUpdate(store.state.update.latest).catch((e) => log(`auto update failed: ${e.message}`));
+  if (u.available && store.state.settings.autoUpdate && u.mode === 'release') {
+    // A watched page normally installs within seconds; if it has not after 90 (the tab is
+    // asleep, or another window is open over it), the server goes ahead by itself.
+    const go = () => {
+      const now = updateStatus();
+      if (!now.available || updateBusy) return;
+      installUpdate(now.latest).catch((e) => log(`auto update failed: ${e.message}`));
+    };
+    if (watched) setTimeout(go, 90000).unref();
+    else go();
   }
   return store.state.update;
 }

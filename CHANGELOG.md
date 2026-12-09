@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.40 (2026-12-09)
+
+- **Automatic updates no longer get stuck.** An open "Updated to" window used to stop the next update from installing by itself. Now the update replaces that window, and if an open app window has not installed it within 90 seconds (another window is open, or the tab is asleep), the PC installs it on its own.
+
 ## 1.5.39 (2026-12-09)
 
 - **Right-click a project** in the sidebar (long-press on a phone) for Open, Rename…, Edit project… and Delete project. Rename changes the name right there in the menu: type it and press Enter. Delete asks for a second click, and only the project goes; its sessions keep running and stay in your lists.

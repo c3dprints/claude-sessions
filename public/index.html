@@ -2753,10 +2753,11 @@ function showUpdate(force) {
   const u = S.update || {};
   if (ON_PHONE || !u.available || u.mode !== 'release' || updInstalling) return;
   const dlg = $('#updDlg');
-  if (dlg.open) return;
   // Automatic updates: no question, it installs, restarts and reloads with the progress bar showing.
+  // It takes over the "Updated to" notes if they are still up; over other windows the PC installs it by itself.
   if (!force && S.settings.autoUpdate) {
-    if (document.querySelector('dialog[open]')) return; // not over Settings or another window; next render
+    if (dlg.open && dlg.dataset.kind === 'done') dlg.close();
+    if (document.querySelector('dialog[open]')) return;
     dlg.dataset.kind = 'ready';
     $('#updTitle').textContent = `Updating to ${u.latest}`;
     $('#updNotes').innerHTML = notesHtml(u.notes);
@@ -2764,6 +2765,7 @@ function showUpdate(force) {
     installUpdate();
     return;
   }
+  if (dlg.open) return;
   const later = LS.get('cs-upd-later');
   if (!force && later && later.v === u.latest && Date.now() - later.at < LATER_MS) return;
   if (document.querySelector('dialog[open]')) { if (!force) return; document.querySelectorAll('dialog[open]').forEach((d) => d.close()); }
