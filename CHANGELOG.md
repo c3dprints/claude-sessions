@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.43 (2026-12-10)
+
+- **Chats keep to their project.** A chat started or reopened in the app for a project (picked by hand or by its folder) is now told which project it is for. It works only on that project, and if you ask it for something that belongs to another project (say a MakerQ change in the Pulse chat), it says so and asks you to take it to that project's chat instead of doing it there. A catch-all project that holds your whole home folder is left alone. **Keep each chat to its project** in Settings turns it off. Chats already open get it the next time they are reopened.
+
 ## 1.5.42 (2026-12-10)
 
 - **📌 Pin a chat so it never sleeps.** Right-click a chat and pick **Pin (never sleeps)**. Putting idle chats to sleep and **Sleep all idle chats now** both skip it, and it shows 📌 in the sidebar. **Unpin** in the same menu lets it sleep again.
