@@ -1214,9 +1214,18 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       try {
         await until(async () => (await state()).live.some((x) => x.sessionId === SA), 15000);
         assert.ok((await state()).terminals.list.some((x) => x.id === r2.json.id), 'nothing happens while sleep is off');
+        // Pinned: it stays awake through the idle timer and Sleep all idle.
+        assert.strictEqual((await request(PORT, 'POST', '/api/session/pin', { body: { sessionId: 'nope' }, headers: H })).status, 400);
+        assert.strictEqual((await request(PORT, 'POST', '/api/session/pin', { body: { sessionId: SA }, headers: H })).json.pinned, true);
+        assert.ok((await state()).live.find((x) => x.sessionId === SA).pinned, 'the state says it is pinned');
         await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 15 }, headers: H });
+        assert.strictEqual((await request(PORT, 'POST', '/api/sleep', { body: { all: true }, headers: H })).status, 200);
+        await new Promise((res) => setTimeout(res, 3500));
+        assert.ok((await state()).terminals.list.some((x) => x.id === r2.json.id && !x.exited), 'a pinned chat is not put to sleep');
+        assert.strictEqual((await request(PORT, 'POST', '/api/session/pin', { body: { sessionId: SA, pinned: false }, headers: H })).json.pinned, false);
         await until(async () => !(await state()).terminals.list.some((x) => x.id === r2.json.id), 15000);
       } finally {
+        await request(PORT, 'POST', '/api/session/pin', { body: { sessionId: SA, pinned: false }, headers: H });
         await request(PORT, 'POST', '/api/settings', { body: { sleepAfter: 0 }, headers: H });
         fs.rmSync(reg2, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: r2.json.id }, headers: H }).catch(() => {});

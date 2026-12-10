@@ -979,7 +979,7 @@
           <option value="0">Never</option><option value="15">After 15 minutes idle</option><option value="30">After 30 minutes idle</option>
           <option value="60">After 1 hour idle</option><option value="120">After 2 hours idle</option><option value="240">After 4 hours idle</option><option value="480">After 8 hours idle</option>
         </select></div>
-      <p class="note">Every open chat keeps its own Claude Code running, often 250 to 500 MB of memory each, even while it waits for you. A sleeping chat is ended to free that memory, but the conversation is kept: it waits under Recently closed marked 💤 asleep, and <b>Wake</b> picks it up where you left off. Only chats running in this app and sitting idle are put to sleep; chats that are working or asking you something, chats in a group, and chats in Windows Terminal are left alone. Each card shows how much memory its chat uses.</p>
+      <p class="note">Every open chat keeps its own Claude Code running, often 250 to 500 MB of memory each, even while it waits for you. A sleeping chat is ended to free that memory, but the conversation is kept: it waits under Recently closed marked 💤 asleep, and <b>Wake</b> picks it up where you left off. Only chats running in this app and sitting idle are put to sleep; chats that are working or asking you something, chats in a group, chats in Windows Terminal, and chats you pinned (right-click a chat, <b>📌 Pin</b>) are left alone. Each card shows how much memory its chat uses.</p>
       <div class="row"><button type="button" class="btn" data-act="sleep-all">Sleep all idle chats now</button> <span class="note" id="memNow"></span></div>
     </section>
 
@@ -2132,8 +2132,9 @@ function renderSide() {
     if (known && !visible(anySession(known.sessionId) || known)) return '';
     const st = t.exited ? { cls: 'ended', text: 'Ended' } : statusOf(s);
     const title = known ? label(known) : (t.resumeId ? 'Reopening…' : 'New session');
-    return `<button class="nav-item ${st.cls}${view === 'term' && t.id === current ? ' active' : ''}" data-act="open" data-tid="${esc(t.id)}" title="${esc(title)} · ${esc(st.text)}"${known ? ` draggable="true" data-sid="${esc(known.sessionId)}"` : ''}>
-      ${known ? pbarOf(known) : ''}<span class="dot"></span>${mono(title)}<span><span class="nt">${esc(title)}</span><span class="ns">${st.text} · ${esc(home(t.cwd))}</span></span></button>`;
+    const pin = s && s.pinned && !t.exited ? '<span title="Pinned: never sleeps">📌 </span>' : '';
+    return `<button class="nav-item ${st.cls}${view === 'term' && t.id === current ? ' active' : ''}" data-act="open" data-tid="${esc(t.id)}" title="${esc(title)} · ${esc(st.text)}${pin ? ' · pinned, never sleeps' : ''}"${known ? ` draggable="true" data-sid="${esc(known.sessionId)}"` : ''}>
+      ${known ? pbarOf(known) : ''}<span class="dot"></span>${mono(title)}<span><span class="nt">${esc(title)}</span><span class="ns">${pin}${st.text} · ${esc(home(t.cwd))}</span></span></button>`;
   });
   $('#sideApp').html = appItems.join('') || '<div class="side-empty">None yet. Use + New session or Reopen.</div>';
   renderSideGroups();
@@ -2416,6 +2417,9 @@ function renderCmenu(sub) {
     else if (open) h += item('focus', `Go to its ${WT} tab`);
     else if (s) h += item('resume', 'Reopen');
     if (s) h += item('rename', 'Rename…') + item('project', 'Move to project <span class="k">▸</span>');
+    if (s) h += s.pinned
+      ? item('pin', '📌 Unpin', ' title="It can be put to sleep again when idle (Settings: Put idle chats to sleep)"')
+      : item('pin', '📌 Pin (never sleeps)', ' title="Keeps this chat running: idle sleep and Sleep all idle skip it"');
     if (inApp) {
       h += '<hr>' + (t.paused && !busy
         ? item('continue', 'Continue', ' title="Types continue, so Claude picks up where it stopped"')
@@ -2511,6 +2515,7 @@ async function cmenuAction(op) {
       break;
     }
     case 'project': renderCmenu('project'); break;
+    case 'pin': act('/api/session/pin', { sessionId: sid, pinned: !s.pinned }, s.pinned ? 'Unpinned; it can sleep when idle again' : 'Pinned; it will not be put to sleep'); break;
     case 'image': imgFor = tid; $('#imgFile').click(); break;
     case 'pause': act('/api/term/pause', { id: tid }, 'Paused; it stays open'); break;
     case 'continue': act('/api/term/continue', { id: tid }, 'Continuing'); break;

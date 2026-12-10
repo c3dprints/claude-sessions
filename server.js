@@ -172,14 +172,14 @@ function tendMemory() {
   }).catch(() => {}).finally(() => { memBusy = false; });
 }
 
-// In-app chats that can sleep: running, idle, and not in a group (a teammate may message it).
+// In-app chats that can sleep: running, idle, not pinned, and not in a group (a teammate may message it).
 function sleepable(now, minIdleMs) {
   const inGroup = new Set(store.state.groups.flatMap((g) => g.members.map((m) => m.tid)));
   const out = [];
   for (const t of host.list()) {
     if (t.exited || !t.pid || removing.has(t.id) || inGroup.has(t.id)) continue;
     const s = live.find((x) => x.pid === t.pid);
-    if (!s || s.status !== 'idle' || s.kind !== 'interactive') continue;
+    if (!s || s.status !== 'idle' || s.kind !== 'interactive' || store.state.pinned[s.sessionId]) continue;
     const since = Math.max(s.statusSince || 0, s.lastActivity || 0);
     if (minIdleMs && (!since || now - since < minIdleMs)) continue;
     out.push({ t, s });
@@ -322,6 +322,7 @@ function snapshot() {
   const withNick = (s) => ({
     ...s, nickname: nick[s.sessionId] || null, project: projectOf(store.state, s),
     archived: store.state.archived[s.sessionId] || null, hidden: store.state.hidden[s.sessionId] || null,
+    pinned: store.state.pinned[s.sessionId] || null,
   });
   const liveV = live.filter((s) => !ending.has(s.pid)).map((s) => ({ ...withNick(s), appId: appByPid.get(s.pid) || null, context: contextBrief(s), mem: memByPid.get(s.pid) || null }));
   const closedV = closed.map((c) => ({ ...withNick(c), slept: store.state.slept[c.sessionId] || null }));
@@ -1056,6 +1057,20 @@ const routes = {
     store.save();
     historyCache.at = 0;
     return { ok: true };
+  },
+
+  // Pinned chats never sleep by themselves (idle timer or "sleep all idle"); putting one
+  // to sleep by hand still works.
+  'POST /api/session/pin': async (b) => {
+    const id = String(b.sessionId);
+    if (!sessions.UUID_RE.test(id)) throw fail(400, 'bad session id');
+    if (b.pinned === false) delete store.state.pinned[id];
+    else {
+      if (Object.keys(store.state.pinned).length >= 500) throw fail(400, 'that is a lot of pins; unpin some first');
+      store.state.pinned[id] = Date.now();
+    }
+    store.save();
+    return { ok: true, pinned: !!store.state.pinned[id] };
   },
 
   // Pause = Esc, which stops what Claude is doing; the session stays open. Continue types "continue".

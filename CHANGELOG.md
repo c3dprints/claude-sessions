@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.42 (2026-12-10)
+
+- **📌 Pin a chat so it never sleeps.** Right-click a chat and pick **Pin (never sleeps)**. Putting idle chats to sleep and **Sleep all idle chats now** both skip it, and it shows 📌 in the sidebar. **Unpin** in the same menu lets it sleep again.
+
 ## 1.5.41 (2026-12-09)
 
 - **Trusting folders works again with Claude Code 2.1.341.** The newest Claude Code writes "enter to confirm" in lower case on its "trust this folder?" question, so the Trust folders automatically setting stopped spotting it and new chats in a new folder sat waiting. It answers it again.
