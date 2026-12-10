@@ -246,6 +246,14 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.deepStrictEqual(ix.search('printer giraffe'), [], 'every word must be in the chat');
     assert.strictEqual(ix.search('gizmo', { titleOf: () => 'Gizmo work' }).length, 1, 'the chat name counts');
     assert.deepStrictEqual(ix.search('   '), []);
+    // The Apps board: each chat's last words from you and from Claude, and the days it was worked on.
+    const rec = ix.recent(0).find((c) => c.sessionId === S1);
+    assert.strictEqual(rec.claude.t, 'Here is the plan for the Printer Farm stats.');
+    assert.strictEqual(rec.you.t, 'make a stats page for the printer farm');
+    const { dayKey } = require('../lib/chatindex');
+    assert.strictEqual(dayKey(new Date(2026, 0, 5, 23, 59).getTime()), '2026-01-05');
+    assert.deepStrictEqual(rec.days, [dayKey(Date.UTC(2026, 10, 1, 12, 1))]);
+    assert.deepStrictEqual(ix.recent(Date.now()), [], 'nothing older than the cut-off');
 
     // New lines: read on the next refresh; a line still being written waits for its end.
     fs.appendFileSync(f1, U('later words quokka', 30) + '{"type":"user","message":{"role":"user","content":"half pen');
@@ -1230,6 +1238,33 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
         fs.rmSync(reg2, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: r2.json.id }, headers: H }).catch(() => {});
         await request(PORT, 'POST', '/api/closed/dismiss', { body: { sessionId: SA }, headers: H });
+      }
+    });
+
+    await check('http: the Apps board shows each project with its git updates and its chats, but not a catch-all', async () => {
+      const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-app-'));
+      const g = (...a) => require('child_process').execFileSync('git', ['-C', repo, ...a], { stdio: 'pipe' });
+      g('init', '-q');
+      fs.writeFileSync(path.join(repo, 'package.json'), '{"version":"2.3.4"}');
+      g('add', '.');
+      g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'Add the wombat counter');
+      const save = async (name, folders) => (await request(PORT, 'POST', '/api/projects/save', { body: { name, color: '#4fbf8a', folders }, headers: H })).json.id;
+      const pa = await save('Wombat App', [repo]);
+      const pall = await save('All of it', [os.homedir()]);
+      try {
+        const b = (await request(PORT, 'GET', '/api/apps')).json;
+        assert.strictEqual(b.days, 30);
+        const a = b.apps.find((x) => x.id === pa);
+        assert.ok(a, JSON.stringify(b.apps.map((x) => x.name)));
+        assert.strictEqual(a.status, 'active', 'updated today');
+        assert.strictEqual(a.commits, 1);
+        assert.strictEqual(a.version, '2.3.4');
+        assert.strictEqual(a.lastChange.subject, 'Add the wombat counter');
+        assert.strictEqual(a.daysActive, 1);
+        assert.ok(!b.apps.some((x) => x.id === pall), 'a project holding the home folder is not an app');
+      } finally {
+        for (const id of [pa, pall]) await request(PORT, 'POST', '/api/projects/delete', { body: { id }, headers: H }).catch(() => {});
+        fs.rmSync(repo, { recursive: true, force: true });
       }
     });
 

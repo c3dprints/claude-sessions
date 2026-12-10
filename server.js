@@ -26,7 +26,7 @@ const { HostClient } = require('./lib/hostclient');
 const platform = require('./lib/platform');
 const remoteLib = require('./lib/remote');
 const webpush = require('./lib/webpush');
-const { ChatIndex } = require('./lib/chatindex');
+const { ChatIndex, dayKey } = require('./lib/chatindex');
 const { giveWindowIcon } = require('./lib/windowicon');
 const teams = require('./lib/teams');
 const trustprompt = require('./lib/trustprompt');
@@ -428,6 +428,95 @@ function chatTitle(sessionId, file) {
   const f = file || sessions.findTranscript(CLAUDE_DIR, sessionId);
   const i = f ? sessions.readTranscriptInfo(f) : null;
   return i ? i.title || i.firstPrompt || null : null;
+}
+
+// ---- the Apps board ------------------------------------------------------------
+// One card per project (the apps being built): how much it changed in the last 30 days
+// (git commits in its folders, and chat activity) and the latest progress of its chats.
+const ACTIVE_DAYS = 30;
+const gitCache = new Map(); // folder -> { at, info }
+
+function git(dir, args) {
+  return new Promise((resolve) => execFile('git', ['-C', dir, ...args], { timeout: 8000, windowsHide: true }, (err, out) => resolve(err ? null : String(out).trim())));
+}
+
+async function repoInfo(dir) {
+  const c = gitCache.get(dir);
+  if (c && Date.now() - c.at < 60000) return c.info;
+  let info = null;
+  if (fs.existsSync(path.join(dir, '.git'))) {
+    const [last, dates, tag] = await Promise.all([
+      git(dir, ['log', '-1', '--format=%ct%x1f%s']),
+      git(dir, ['log', `--since=${ACTIVE_DAYS}.days`, '--format=%cs']), // one YYYY-MM-DD per commit
+      git(dir, ['describe', '--tags', '--abbrev=0']),
+    ]);
+    const [ct, subject] = (last || '').split('\x1f');
+    const list = dates ? dates.split(/\r?\n/).filter(Boolean) : [];
+    let version = null;
+    try { version = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version || null; } catch { /* not a Node app */ }
+    // A tag counts as the version only when it looks like one (v1.74, 2.3.4), not makerquote-2026-07-04.
+    if (!version && tag && /^v?\d+(\.\d+)+$/.test(tag)) version = tag.replace(/^v/, '');
+    info = { dir, lastAt: Number(ct) * 1000 || null, subject: subject || null, commits: list.length, days: [...new Set(list)], tag: tag || null, version };
+  }
+  gitCache.set(dir, { at: Date.now(), info });
+  return info;
+}
+
+async function appsBoard() {
+  await chatIndex.refresh(3000);
+  const now = Date.now();
+  const since = now - ACTIVE_DAYS * 86400000;
+  const home = os.homedir().toLowerCase().replace(/[\\/]+$/, '');
+  const liveBy = new Map(live.map((s) => [s.sessionId, s]));
+  const byProject = new Map();
+  for (const c of chatIndex.recent(since)) {
+    // A chat with no message from you is a background run (a summary job, a test), not one of yours.
+    if (!c.you && !liveBy.has(c.sessionId)) continue;
+    const pid = projectOf(store.state, { sessionId: c.sessionId, cwd: c.cwd });
+    if (!pid) continue;
+    if (!byProject.has(pid)) byProject.set(pid, []);
+    byProject.get(pid).push(c);
+  }
+  // Open chats count even before their transcript says anything.
+  for (const s of live) {
+    const pid = projectOf(store.state, s);
+    if (!pid) continue;
+    const list = byProject.get(pid) || [];
+    if (!list.some((c) => c.sessionId === s.sessionId)) list.push({ sessionId: s.sessionId, cwd: s.cwd, lastAt: s.lastActivity || s.startedAt || now, you: null, claude: null });
+    byProject.set(pid, list);
+  }
+  const apps = [];
+  for (const p of store.state.projects) {
+    if (p.folders.some((f) => f.toLowerCase().replace(/[\\/]+$/, '') === home)) continue; // a catch-all, not an app
+    const repos = (await Promise.all(p.folders.map(repoInfo))).filter(Boolean);
+    const chats = (byProject.get(p.id) || []).sort((a, b) => b.lastAt - a.lastAt);
+    const lastCommit = Math.max(0, ...repos.map((r) => r.lastAt || 0));
+    const lastChat = chats.length ? chats[0].lastAt : 0;
+    const lastAt = Math.max(lastCommit, lastChat) || null;
+    // Days with any work, inside the same 30 calendar days the board draws.
+    const first = dayKey(now - (ACTIVE_DAYS - 1) * 86400000);
+    const days = new Set([...chats.flatMap((c) => c.days || []), ...repos.flatMap((r) => r.days)].filter((d) => d >= first));
+    const open = chats.filter((c) => liveBy.has(c.sessionId)).map((c) => liveBy.get(c.sessionId));
+    const status = open.some((s) => s.status === 'busy') ? 'working'
+      : open.some((s) => s.status === 'waiting') ? 'waiting'
+        : lastAt && lastAt >= since ? 'active' : 'quiet';
+    const newest = repos.filter((r) => r.lastAt).sort((a, b) => b.lastAt - a.lastAt)[0] || null;
+    apps.push({
+      id: p.id, name: p.name, color: p.color, status, lastAt,
+      commits: repos.reduce((n, r) => n + r.commits, 0),
+      chatsActive: chats.length, daysActive: days.size, activeDays: [...days],
+      version: newest ? newest.version : null,
+      lastChange: newest ? { at: newest.lastAt, subject: newest.subject, dir: newest.dir } : null,
+      repos: repos.length,
+      chats: chats.slice(0, 4).map((c) => {
+        const s = liveBy.get(c.sessionId);
+        return { sessionId: c.sessionId, title: chatTitle(c.sessionId, c.file) || (c.you && c.you.t) || 'Untitled chat', lastAt: c.lastAt, open: !!s, status: s ? s.status : null, you: c.you, claude: c.claude };
+      }),
+    });
+  }
+  const rank = { working: 0, waiting: 1, active: 2, quiet: 3 };
+  apps.sort((a, b) => rank[a.status] - rank[b.status] || (b.lastAt || 0) - (a.lastAt || 0));
+  return { apps, days: ACTIVE_DAYS };
 }
 
 const allCache = cached(30000,() => sessions.history(CLAUDE_DIR, { days: 36500, limit: 2000 }));
@@ -1576,6 +1665,8 @@ const routes = {
     const results = q ? chatIndex.search(q, { limit: 40, titleOf: chatTitle }) : [];
     return { q, results, chats: chatIndex.files.size, ms: Date.now() - t0 };
   },
+
+  'GET /api/apps': () => appsBoard(),
 
   'GET /api/pages': async () => {
     await chatIndex.refresh(3000);
