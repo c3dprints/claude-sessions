@@ -2,6 +2,16 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.44 (2026-12-10)
+
+- **Apps board** at the top of All sessions: a card for each project you are building. It shows:
+  - **Status:** Working now, Needs you, Active (worked on in the last 30 days) or Quiet.
+  - **Activity:** its version, how many updates (git commits) it had in 30 days, and a strip with one block per day it was worked on.
+  - **Last change:** the newest commit.
+  - **Chats:** its latest ones, each with the last thing Claude said, so you can see where each one is. Click a chat to go to it, or to reopen it if it is closed. Click the app's name for its project page.
+  - Projects that cover your whole home folder are left off. The section folds closed with its arrow.
+- **Fold Projects and Groups** in the sidebar: click the heading to fold the list into one line, which still says how many there are and how many need you.
+
 ## 1.5.43 (2026-12-10)
 
 - **Chats keep to their project.** A chat started or reopened in the app for a project (picked by hand or by its folder) is now told which project it is for. It works only on that project, and if you ask it for something that belongs to another project (say a MakerQ change in the Pulse chat), it says so and asks you to take it to that project's chat instead of doing it there. A catch-all project that holds your whole home folder is left alone. **Keep each chat to its project** in Settings turns it off. Chats already open get it the next time they are reopened.
