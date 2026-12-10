@@ -360,6 +360,7 @@ function snapshot() {
       notifyDone: store.state.settings.notifyDone !== false,
       notifyWaiting: store.state.settings.notifyWaiting !== false,
       notifyPc: !!store.state.settings.notifyPc,
+      keepToProject: store.state.settings.keepToProject !== false,
       quickKeys: store.state.settings.quickKeys || [],
     },
   };
@@ -515,14 +516,57 @@ function claudeExe() {
 }
 
 // mcpFile: the team MCP server config of this terminal (see lib/teams.js), or null.
-function claudeCommand(resumeId, mcpFile) {
+function claudeCommand(resumeId, mcpFile, scopeFile) {
   if (TEST_MODE && process.env.CS_CLAUDE_CMD) return process.env.CS_CLAUDE_CMD;
   const exe = claudeExe();
   const q = (s) => (platform.WIN ? `"${s}"` : terminal.shQuote(s));
   const cmd = exe ? q(exe) : 'claude';
+  const scope = scopeFile ? ` --append-system-prompt-file ${q(scopeFile)}` : '';
   // Both flags take a list, so they go before --resume, which ends it.
   const team = mcpFile ? ` --mcp-config ${q(mcpFile)} --allowedTools mcp__${teams.MCP_NAME}` : '';
-  return cmd + team + (resumeId ? ` --resume ${resumeId}` : '');
+  return cmd + scope + team + (resumeId ? ` --resume ${resumeId}` : '');
+}
+
+// ---- keeping a chat to its project ---------------------------------------------
+// Chats for different projects often run in the same folder (the home folder), so
+// they share its CLAUDE.md and memory notes and drift into each other's work. A chat
+// started or reopened for a project is told which project it is for, and to hand
+// work for any other project back to the user instead of doing it there.
+const SCOPE_DIR = path.join(DATA_DIR, 'scope');
+
+// The project a chat starting in `dir` belongs to: picked for it, or by its folder.
+// A catch-all project (one holding the home folder itself) scopes nothing.
+function scopeProject(dir, resumeId, pid) {
+  if (store.state.settings.keepToProject === false) return null;
+  const id = pid || projectOf(store.state, { sessionId: resumeId || '', cwd: dir });
+  const p = id && store.state.projects.find((x) => x.id === id);
+  if (!p) return null;
+  const home = os.homedir().toLowerCase().replace(/[\\/]+$/, '');
+  if (p.folders.some((f) => f.toLowerCase().replace(/[\\/]+$/, '') === home)) return null;
+  return p;
+}
+
+function scopeText(p) {
+  const others = store.state.projects.filter((x) => x.id !== p.id).map((x) => x.name);
+  return [
+    `# This chat is for the project "${p.name}"`,
+    '',
+    `The user runs a separate Claude Code chat for each of their projects in the Claude Sessions app. This chat belongs to "${p.name}".`,
+    p.folders.length ? `Its folders: ${p.folders.join('; ')}.` : '',
+    others.length ? `Other projects have their own chats: ${others.join(', ')}.` : '',
+    '',
+    `- Work only on "${p.name}" here. Do not build, edit, test, release or deploy anything that belongs to another project in this chat, even when CLAUDE.md, memory notes or earlier messages mention it.`,
+    `- Save memory notes only about "${p.name}" from this chat.`,
+    `- If the user asks for something that belongs to another project, do not start on it. Say which project it belongs to and ask them to send it to that project's chat. Do it here only if they then say plainly to do it in this chat.`,
+    '- Reading another project\'s files to answer a question about how the two connect is fine; changing them is not.',
+  ].filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n') + '\n';
+}
+
+function scopeFileFor(p) {
+  fs.mkdirSync(SCOPE_DIR, { recursive: true });
+  const file = path.join(SCOPE_DIR, `${p.id}.md`);
+  fs.writeFileSync(file, scopeText(p));
+  return file;
 }
 
 function size(b) {
@@ -537,7 +581,9 @@ async function startTerminal(cwd, resumeId, b) {
   if (resumeId !== undefined && !sessions.UUID_RE.test(String(resumeId))) throw fail(400, 'bad session id');
   await host.ensure();
   const team = store.state.settings.teamTalk !== false ? teams.writeConfig(DATA_DIR, APP_DIR, PORT) : null;
-  const r = await host.request({ t: 'spawn', cwd: dir, command: claudeCommand(resumeId, team && team.file), resumeId: resumeId || null, ...size(b) });
+  const proj = scopeProject(dir, resumeId, b && b.projectId);
+  const r = await host.request({ t: 'spawn', cwd: dir, command: claudeCommand(resumeId, team && team.file, proj && scopeFileFor(proj)), resumeId: resumeId || null, ...size(b) });
+  if (proj) log(`terminal ${r.session.id} kept to project ${proj.name}`);
   if (team) { store.state.teamKeys[team.key] = r.session.id; store.save(); }
   if (store.state.settings.autoTrust) trustWatch.set(r.session.id, { screen: new trustprompt.Screen(), until: Date.now() + TRUST_WATCH_MS, moves: 0, timer: null });
   log(`terminal ${r.session.id} started in ${dir}${resumeId ? ' resuming ' + resumeId : ''}`);
@@ -1609,7 +1655,7 @@ const routes = {
     if (typeof b.autoUpdate === 'boolean') store.state.settings.autoUpdate = b.autoUpdate;
     if (typeof b.teamTalk === 'boolean') store.state.settings.teamTalk = b.teamTalk;
     if (typeof b.autoTrust === 'boolean') store.state.settings.autoTrust = b.autoTrust;
-    for (const k of ['notifyDone', 'notifyWaiting', 'notifyPc']) if (typeof b[k] === 'boolean') store.state.settings[k] = b[k];
+    for (const k of ['notifyDone', 'notifyWaiting', 'notifyPc', 'keepToProject']) if (typeof b[k] === 'boolean') store.state.settings[k] = b[k];
     if (b.quickKeys !== undefined) store.state.settings.quickKeys = checkQuickKeys(b.quickKeys);
     if (b.sleepAfter !== undefined) {
       if (!SLEEP_CHOICES.includes(b.sleepAfter)) throw fail(400, 'sleepAfter must be one of ' + SLEEP_CHOICES.join(', ') + ' minutes');

@@ -987,6 +987,8 @@
       <h4>Groups</h4>
       <label class="switch"><input type="checkbox" id="optTeam"> Sessions in a group can message each other</label>
       <p class="note">Sessions you start in the app get two small tools, team_info and send_message. A message is typed into the teammate's session as a prompt once it is idle, never into a question it is asking you. After 20 messages in a row with nobody typing, the group pauses until you let it continue. Turning this off affects sessions started from then on. Groups open side by side on a computer; a phone lists them.</p>
+      <label class="switch"><input type="checkbox" id="optKeep"> Keep each chat to its project</label>
+      <p class="note">A chat started or reopened in the app for a project (picked by hand or by its folder) is told which project it is for. It works only on that project, and when you ask it for something that belongs to another project, it says so and asks you to take it to that project's chat instead of doing it there. Chats in a project that holds your whole home folder (a catch-all) are left as they are. Chats already open get it the next time they are reopened.</p>
     </section>
 
     <section class="set-sec">
@@ -2573,6 +2575,7 @@ function renderUpdates() {
   $('#optStartup').checked = S.settings.startWithWindows;
   $('#optAuto').checked = S.settings.autoUpdate;
   $('#optTeam').checked = S.settings.teamTalk;
+  $('#optKeep').checked = S.settings.keepToProject;
   $('#optTrust').checked = S.settings.autoTrust;
   $('#optSleep').value = String(S.settings.sleepAfter || 0);
   renderQuickKeys();
@@ -4491,6 +4494,7 @@ $('#optScan').addEventListener('change', (e) => {
   try { localStorage.setItem('cs-scan', e.target.checked ? 'on' : 'off'); } catch { /* private window */ }
   document.body.classList.toggle('noscan', !e.target.checked);
 });
+$('#optKeep').addEventListener('change', (e) => act('/api/settings', { keepToProject: e.target.checked }, e.target.checked ? 'Chats started from now on stay on their project' : 'Chats started from now on can work on anything'));
 $('#optTeam').addEventListener('change',(e) => act('/api/settings', { teamTalk: e.target.checked }, e.target.checked ? 'Sessions started from now on can message their group' : 'New sessions start without the team tools'));
 $('#optAuto').addEventListener('change', (e) => act('/api/settings', { autoUpdate: e.target.checked }, e.target.checked ? 'Updates install automatically' : 'Updates wait for you'));
 

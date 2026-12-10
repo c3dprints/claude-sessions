@@ -1233,6 +1233,32 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       }
     });
 
+    await check('http: a chat started for a project is told to keep to that project; a catch-all project is not', async () => {
+      const save = async (name, folders) => (await request(PORT, 'POST', '/api/projects/save', { body: { name, color: '#5b9cf6', folders }, headers: H })).json.id;
+      const pa = await save('Zebra Works', []);
+      const pb = await save('Okapi Shop', []);
+      const pall = await save('Everything Else', [os.homedir()]);
+      const scopeFile = (id) => path.join(data, 'scope', id + '.md');
+      const started = [];
+      try {
+        assert.strictEqual((await request(PORT, 'GET', '/api/state')).json.settings.keepToProject, true, 'on by default');
+        const r = await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, projectId: pa, cols: 80, rows: 24 }, headers: H });
+        started.push(r.json.id);
+        const text = fs.readFileSync(scopeFile(pa), 'utf8');
+        assert.match(text, /This chat is for the project "Zebra Works"/);
+        assert.match(text, /Okapi Shop/, 'it names the other projects');
+        started.push((await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, projectId: pall, cols: 80, rows: 24 }, headers: H })).json.id);
+        assert.ok(!fs.existsSync(scopeFile(pall)), 'a project holding the whole home folder keeps nothing');
+        await request(PORT, 'POST', '/api/settings', { body: { keepToProject: false }, headers: H });
+        started.push((await request(PORT, 'POST', '/api/new', { body: { cwd: fx.work, projectId: pb, cols: 80, rows: 24 }, headers: H })).json.id);
+        assert.ok(!fs.existsSync(scopeFile(pb)), 'off in Settings: nothing is added');
+      } finally {
+        await request(PORT, 'POST', '/api/settings', { body: { keepToProject: true }, headers: H });
+        for (const id of started) if (id) await request(PORT, 'POST', '/api/term/kill', { body: { id }, headers: H }).catch(() => {});
+        for (const id of [pa, pb, pall]) await request(PORT, 'POST', '/api/projects/delete', { body: { id }, headers: H }).catch(() => {});
+      }
+    });
+
     await check('http: the state says how much memory the computer has and has free, for the RAM meter', async () => {
       const m = (await request(PORT, 'GET', '/api/state')).json.sysMem;
       assert.ok(m.total > 0 && m.free > 0 && m.free <= m.total, JSON.stringify(m));
