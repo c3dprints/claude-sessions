@@ -29,6 +29,7 @@ const webpush = require('./lib/webpush');
 const { ChatIndex, dayKey } = require('./lib/chatindex');
 const { giveWindowIcon } = require('./lib/windowicon');
 const teams = require('./lib/teams');
+const appskills = require('./lib/appskills');
 const trustprompt = require('./lib/trustprompt');
 
 const PORT = Number(process.env.CS_PORT || 8930);
@@ -611,8 +612,9 @@ function claudeCommand(resumeId, mcpFile, scopeFile) {
   const q = (s) => (platform.WIN ? `"${s}"` : terminal.shQuote(s));
   const cmd = exe ? q(exe) : 'claude';
   const scope = scopeFile ? ` --append-system-prompt-file ${q(scopeFile)}` : '';
-  // Both flags take a list, so they go before --resume, which ends it.
-  const team = mcpFile ? ` --mcp-config ${q(mcpFile)} --allowedTools mcp__${teams.MCP_NAME}` : '';
+  // Both flags take a list, so they go before --resume, which ends it. link_chat is left
+  // out: Claude Code asks the user before a chat links itself to another one.
+  const team = mcpFile ? ` --mcp-config ${q(mcpFile)} --allowedTools mcp__${teams.MCP_NAME}__team_info,mcp__${teams.MCP_NAME}__send_message` : '';
   return cmd + scope + team + (resumeId ? ` --resume ${resumeId}` : '');
 }
 
@@ -903,6 +905,104 @@ function cwdForResume(sessionId) {
   const cwd = (closed && closed.cwd) || (info && info.cwd);
   if (!cwd) throw fail(404, 'no folder recorded for that session');
   return cwd;
+}
+
+// ---- linking two chats -------------------------------------------------------------
+// A link puts two chats in one group, so each can see the other and message it. A chat
+// already in a group brings the other one into it. A closed or sleeping chat is reopened.
+
+function chatName(tid, sid) {
+  const t = tid && appTerminals().find((x) => x.id === tid);
+  const id = sid || (t && t.sessionId);
+  const s = liveOfTerm(t) || (id && store.state.closed.find((c) => c.sessionId === id));
+  const raw = (id && store.state.nicknames[id]) || (s && (s.title || s.firstPrompt)) || (t && path.basename(t.cwd || '')) || 'Chat';
+  return String(raw).replace(/\s+/g, ' ').trim();
+}
+
+// ref: { tid } of a running in-app chat, or { sessionId } of any chat. Returns { tid, sid } of its running terminal.
+async function chatTerminal(ref) {
+  if (ref.tid) {
+    const t = termOf(String(ref.tid));
+    if (t.exited) throw fail(409, 'that chat has ended');
+    return { tid: t.id, sid: (appTerminals().find((x) => x.id === t.id) || {}).sessionId || null };
+  }
+  const sid = String(ref.sessionId || '');
+  if (!sessions.UUID_RE.test(sid)) throw fail(400, 'bad session id');
+  const t = appTerminals().find((x) => !x.exited && (x.sessionId === sid || x.resumeId === sid));
+  if (t) return { tid: t.id, sid };
+  if (live.some((s) => s.sessionId === sid)) throw fail(409, `that chat is open in ${platform.WIN ? 'Windows Terminal' : 'Terminal'}; reopen it in the app to link it`);
+  return { tid: (await startTerminal(cwdForResume(sid), sid, {})).id, sid };
+}
+
+async function linkChats(a, b) {
+  const A = await chatTerminal(a);
+  const B = await chatTerminal(b);
+  const ta = A.tid;
+  const tb = B.tid;
+  if (ta === tb) throw fail(400, 'pick a different chat to link with');
+  const ga = teams.groupOf(store.state.groups, ta);
+  const gb = teams.groupOf(store.state.groups, tb);
+  if (ga && ga === gb) return { group: ga, already: true };
+  const sidOf = (tid) => (tid === ta ? A.sid : B.sid);
+  const roleFor = (g, tid) => {
+    const base = chatName(tid, sidOf(tid)).slice(0, 26).trim() || 'Chat';
+    let role = base;
+    for (let n = 2; g.members.some((m) => m.role.toLowerCase() === role.toLowerCase()); n++) role = `${base} ${n}`;
+    return role;
+  };
+  // The bigger side keeps its group; the other chat leaves its own group to join it.
+  const [g, joiner] = ga && (!gb || ga.members.length >= gb.members.length) ? [ga, tb] : gb ? [gb, ta] : [null, null];
+  if (g) {
+    if (g.members.length >= teams.MAX_MEMBERS) throw fail(400, `"${g.name}" already holds ${teams.MAX_MEMBERS} chats`);
+    const old = teams.groupOf(store.state.groups, joiner);
+    if (old) {
+      old.members = old.members.filter((m) => m.tid !== joiner);
+      if (!old.members.length) store.state.groups = store.state.groups.filter((x) => x !== old);
+      else Object.assign(old, { sizes: old.members.map(() => 1), grid: null, boxes: null });
+    }
+    g.members.push({ tid: joiner, sid: sidOf(joiner), role: roleFor(g, joiner) });
+    Object.assign(g, { sizes: g.members.map(() => 1), grid: null, boxes: null });
+    store.save();
+    log(`group ${g.name}: chat linked in`);
+    return { group: g };
+  }
+  if (store.state.groups.length >= 30) throw fail(400, 'that is a lot of groups; delete one first');
+  const ng = { id: crypto.randomUUID(), paused: false, run: 0, layout: 'cols', projectId: null, members: [], sizes: [1, 1], grid: null, boxes: null };
+  ng.members.push({ tid: ta, sid: sidOf(ta), role: roleFor(ng, ta) });
+  ng.members.push({ tid: tb, sid: sidOf(tb), role: roleFor(ng, tb) });
+  ng.name = teams.checkName(`${ng.members[0].role} + ${ng.members[1].role}`, 'group', 50);
+  const sa = live.find((s) => s.sessionId === A.sid) || store.state.closed.find((c) => c.sessionId === A.sid);
+  ng.projectId = (sa && projectOf(store.state, sa)) || null;
+  store.state.groups.push(ng);
+  store.save();
+  log(`group ${ng.name} made by linking two chats`);
+  return { group: ng, made: true };
+}
+
+// The chats /link can mean: running in the app, then closed or sleeping ones.
+function linkCandidates(exceptTid) {
+  const out = [];
+  const seen = new Set();
+  for (const t of appTerminals()) {
+    if (t.exited || t.id === exceptTid) continue;
+    if (t.sessionId) seen.add(t.sessionId);
+    out.push({ ref: { tid: t.id }, name: chatName(t.id, t.sessionId), open: true });
+  }
+  const liveIds = new Set(live.map((s) => s.sessionId));
+  for (const c of store.state.closed) {
+    if (seen.has(c.sessionId) || liveIds.has(c.sessionId) || store.state.archived[c.sessionId]) continue;
+    out.push({ ref: { sessionId: c.sessionId }, name: chatName(null, c.sessionId), open: false });
+  }
+  return out;
+}
+
+function findChat(list, wanted) {
+  const w = String(wanted || '').replace(/^["'“]|["'”]$/g, '').trim().toLowerCase();
+  if (!w) return [];
+  const exact = list.filter((c) => c.name.toLowerCase() === w);
+  if (exact.length) return exact;
+  const words = w.split(/\s+/);
+  return list.filter((c) => words.every((x) => c.name.toLowerCase().includes(x)));
 }
 
 function processGone(pid, timeoutMs) {
@@ -1433,8 +1533,31 @@ const routes = {
     return { ok: true, id: r.id };
   },
 
+  // Right-click > Link to chat: { tid or sessionId } of the chat, and other: { tid or sessionId }.
+  'POST /api/link': async (b) => {
+    const ref = (x) => (x && x.tid ? { tid: x.tid } : { sessionId: x && x.sessionId });
+    const r = await linkChats(ref(b), ref(b.other));
+    return { ok: true, id: r.group.id, name: r.group.name, already: !!r.already };
+  },
+
   // ---- the team MCP server of each session (scripts/team-mcp.js); handle() keeps these off the phone
   'POST /api/team/info': async (b, url, req) => ({ text: teamInfo(teamCaller(req)) }),
+
+  // /link <chat name>: links the calling chat with the chat of that name.
+  'POST /api/team/link': async (b, url, req) => {
+    const tid = teamCaller(req);
+    const list = linkCandidates(tid);
+    const found = findChat(list, b.chat);
+    const names = (xs) => xs.slice(0, 15).map((c) => `- ${c.name}${c.open ? '' : ' (closed; linking reopens it)'}`).join('\n');
+    if (!String(b.chat || '').trim()) throw fail(400, `Say which chat to link. Chats:\n${names(list) || 'none'}`);
+    if (!found.length) throw fail(404, `No chat is called "${b.chat}". Chats:\n${names(list) || 'none'}`);
+    if (found.length > 1) throw fail(409, `Several chats match "${b.chat}":\n${names(found)}\nAsk the user which one.`);
+    const r = await linkChats({ tid }, found[0].ref);
+    const me = r.group.members.find((m) => m.tid === tid);
+    const mates = r.group.members.filter((m) => m.tid !== tid).map((m) => `"${m.role}"`).join(', ');
+    return { text: `${r.already ? 'Already linked' : 'Linked'}: group "${r.group.name}". You are "${me.role}"; message ${mates} with send_message.` +
+      (store.state.settings.teamTalk === false ? ' Messages between chats are off in Settings, so nothing can be sent until the user turns them on.' : '') };
+  },
 
   'POST /api/team/send': async (b, url, req) => {
     const tid = teamCaller(req);
@@ -2084,6 +2207,11 @@ server.once('listening', () => {
   setInterval(syncRemote, 30000);
   // An update may have changed the status line script; refresh the copy Claude Code runs.
   try { if (usage.statusLineState(CLAUDE_DIR).enabled) usage.installScript(DATA_DIR, APP_DIR); } catch (e) { log(`status line copy failed: ${e.message}`); }
+  // Skills that come with the app (like /link), for every chat.
+  try {
+    const put = appskills.install(APP_DIR, CLAUDE_DIR, store.state.appSkills);
+    if (put.length) { store.save(); log(`skills copied: ${put.join(', ')}`); }
+  } catch (e) { log(`skill copy failed: ${e.message}`); }
   usage.pruneStatus(DATA_DIR);
   pruneImages();
   setInterval(() => { usage.pruneStatus(DATA_DIR); pruneImages(); }, 86400000);

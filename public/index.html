@@ -154,6 +154,10 @@
   #pmenu .pm-rename button { width: auto; }
   #pmenu .hint .pdot { display: inline-block; margin-right: 6px; vertical-align: middle; }
   #pmenu .k { margin-left: auto; color: var(--muted); font-size: 11.5px; }
+  #pmenu .pm-link { padding: 4px 8px 6px; }
+  #pmenu .pm-link input { width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); font: inherit; }
+  #pmLinkList { max-height: 300px; overflow-y: auto; }
+  #pmLinkList .sub { color: var(--muted); font-size: 11.5px; margin-left: 6px; }
   #arcWrap summary { list-style: none; cursor: pointer; }
   #arcWrap summary::-webkit-details-marker { display: none; }
   #arcWrap summary h2::before { content: '▸ '; color: var(--muted); }
@@ -1030,7 +1034,7 @@
     <section class="set-sec">
       <h4>Groups</h4>
       <label class="switch"><input type="checkbox" id="optTeam"> Sessions in a group can message each other</label>
-      <p class="note">Sessions you start in the app get two small tools, team_info and send_message. A message is typed into the teammate's session as a prompt once it is idle, never into a question it is asking you. After 20 messages in a row with nobody typing, the group pauses until you let it continue. Turning this off affects sessions started from then on. Groups open side by side on a computer; a phone lists them.</p>
+      <p class="note">Sessions you start in the app get three small tools: team_info, send_message and link_chat (used by /link; Claude asks you before it links). A message is typed into the teammate's session as a prompt once it is idle, never into a question it is asking you. After 20 messages in a row with nobody typing, the group pauses until you let it continue. Turning this off affects sessions started from then on. Groups open side by side on a computer; a phone lists them.</p>
       <label class="switch"><input type="checkbox" id="optKeep"> Keep each chat to its project</label>
       <p class="note">A chat started or reopened in the app for a project (picked by hand or by its folder) is told which project it is for. It works only on that project, and when you ask it for something that belongs to another project, it says so and asks you to take it to that project's chat instead of doing it there. Chats in a project that holds your whole home folder (a catch-all) are left as they are. Chats already open get it the next time they are reopened.</p>
     </section>
@@ -2380,6 +2384,50 @@ function openGmenu(x, y, gid) {
 // A session's group, if it is in one.
 function groupOfTerm(tid) { return tid ? S.groups.find((g) => g.members.some((m) => m.tid === tid)) || null : null; }
 
+// Chats the right-clicked one can link with: running in the app first, then closed ones (linking reopens them).
+function linkChoices() {
+  const self = cmFor || {};
+  const out = [];
+  const seen = new Set();
+  for (const t of S.terminals.list) {
+    if (t.exited || t.id === self.tid) continue;
+    const s = S.live.find((v) => v.appId === t.id);
+    if (s && s.sessionId === self.sid) continue;
+    if (s) seen.add(s.sessionId);
+    const g = groupOfTerm(t.id);
+    out.push({ tid: t.id, name: s ? label(s) : 'New session', sub: g ? 'in ' + g.name : '' });
+  }
+  for (const c of S.closed) {
+    if (c.sessionId === self.sid || seen.has(c.sessionId) || c.archived || c.hidden) continue;
+    out.push({ sid: c.sessionId, name: label(c), sub: c.slept ? 'asleep, reopens' : 'closed, reopens' });
+  }
+  return out;
+}
+
+function renderLinkList() {
+  const box = $('#pmLinkList');
+  if (!box) return;
+  const words = ($('#pmLink').value || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const all = linkChoices();
+  const list = all.filter((c) => words.every((w) => c.name.toLowerCase().includes(w))).slice(0, 15);
+  box.innerHTML = list.length
+    ? list.map((c) => `<button data-act="link-to"${c.tid ? ` data-tid="${esc(c.tid)}"` : ` data-sid="${esc(c.sid)}"`}>${esc(c.name.length > 60 ? c.name.slice(0, 59) + '…' : c.name)}${c.sub ? `<span class="sub">${esc(c.sub)}</span>` : ''}</button>`).join('')
+    : `<div class="hint">${all.length ? 'No chat by that name' : 'No other chats to link with'}</div>`;
+  const m = $('#pmenu');
+  m.style.top = Math.max(8, Math.min(cmFor.y, innerHeight - m.offsetHeight - 8)) + 'px';
+}
+
+async function linkTo(b) {
+  const from = cmFor.tid ? { tid: cmFor.tid } : { sessionId: cmFor.sid };
+  const other = b.dataset.tid ? { tid: b.dataset.tid } : { sessionId: b.dataset.sid };
+  closePmenu();
+  const r = await act('/api/link', { ...from, other });
+  if (!r) return;
+  toast(r.already ? `Already linked in “${r.name}”` : S.settings.teamTalk
+    ? `Linked in “${r.name}”: they can message each other`
+    : `Linked in “${r.name}”. Turn on messages between sessions in Settings so they can talk`);
+}
+
 function removeGroupItem(g) {
   return cmFor.armed === 'g-remove'
     ? `<button data-act="cm" data-op="g-remove" class="danger"><b>Click again to remove the group</b></button>`
@@ -2449,6 +2497,14 @@ function renderCmenu(sub) {
   const inApp = t && !t.exited;
   const item = (op, text, extra = '') => `<button data-act="cm" data-op="${op}"${extra}>${text}</button>`;
   let h;
+  if (sub === 'link') {
+    placeCmenu(`<div class="hint">Link “${esc(s ? label(s) : 'this chat')}” with…</div>
+      <div class="pm-link"><input type="text" id="pmLink" placeholder="Type a chat name" autocomplete="off"></div>
+      <div id="pmLinkList"></div>`);
+    renderLinkList();
+    $('#pmLink').focus();
+    return;
+  }
   if (sub === 'project') {
     pmenuFor = s.sessionId;
     h = `<div class="hint">Move to project</div>` +
@@ -2463,6 +2519,7 @@ function renderCmenu(sub) {
     else if (open) h += item('focus', `Go to its ${WT} tab`);
     else if (s) h += item('resume', 'Reopen');
     if (s) h += item('rename', 'Rename…') + item('project', 'Move to project <span class="k">▸</span>');
+    if (inApp || (s && !open)) h += item('link', '🔗 Link to chat… <span class="k">▸</span>', ' title="Links it with another chat so the two can message each other. In a chat you can also type /link and the chat\'s name."');
     if (s) h += s.pinned
       ? item('pin', '📌 Unpin', ' title="It can be put to sleep again when idle (Settings: Put idle chats to sleep)"')
       : item('pin', '📌 Pin (never sleeps)', ' title="Keeps this chat running: idle sleep and Sleep all idle skip it"');
@@ -2561,6 +2618,7 @@ async function cmenuAction(op) {
       break;
     }
     case 'project': renderCmenu('project'); break;
+    case 'link': renderCmenu('link'); break;
     case 'pin': act('/api/session/pin', { sessionId: sid, pinned: !s.pinned }, s.pinned ? 'Unpinned; it can sleep when idle again' : 'Pinned; it will not be put to sleep'); break;
     case 'image': imgFor = tid; $('#imgFile').click(); break;
     case 'pause': act('/api/term/pause', { id: tid }, 'Paused; it stays open'); break;
@@ -4318,6 +4376,7 @@ document.addEventListener('click', async (e) => {
     case 'resume-wt': b.disabled = true; await act('/api/resume', { sessionId: id, where: 'terminal' }, `Reopening in ${WT}…`); break;
     case 'dismiss': act('/api/closed/dismiss', { sessionId: id }); break;
     case 'cm': await cmenuAction(b.dataset.op); break;
+    case 'link-to': await linkTo(b); break;
     case 'mark': b.disabled = true; await act('/api/session/mark', { sessionId: id, [b.dataset.k]: b.dataset.v === '1' }, 'Back in the lists'); break;
     case 'rename': editing = id; renderLive(); break;
     case 'new': {
@@ -4555,10 +4614,18 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+document.addEventListener('input', (e) => { if (e.target.id === 'pmLink') renderLinkList(); });
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePmenu();
   if (e.target.id === 'projAdd' && e.key === 'Enter') { e.preventDefault(); $('[data-act="proj-add"]').click(); return; }
   if (e.target.id === 'projName' && e.key === 'Enter') { e.preventDefault(); $('[data-act="proj-save"]').click(); return; }
+  if (e.target.id === 'pmLink' && e.key === 'Enter') {
+    e.preventDefault();
+    const first = $('#pmLinkList [data-act="link-to"]');
+    if (first) first.click();
+    return;
+  }
   if (e.target.id === 'pmRename' && (e.key === 'Enter' || e.key === 'Escape')) {
     e.preventDefault();
     if (e.key === 'Enter') $('[data-op="p-rename-save"]').click(); else closePmenu();

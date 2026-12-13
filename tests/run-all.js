@@ -296,6 +296,29 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.strictEqual(r.check('cs_device=' + 'x'.repeat(43)), null);
   });
 
+  await check('app skills: copied once, updated while untouched, a changed copy is left alone', () => {
+    const { install } = require('../lib/appskills');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-skills-'));
+    const app = path.join(tmp, 'app');
+    const home = path.join(tmp, 'claude');
+    fs.mkdirSync(path.join(app, 'skills', 'link'), { recursive: true });
+    const src = path.join(app, 'skills', 'link', 'SKILL.md');
+    const dest = path.join(home, 'skills', 'link', 'SKILL.md');
+    const written = {};
+    fs.writeFileSync(src, 'v1');
+    assert.deepStrictEqual(install(app, home, written), ['link']);
+    assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'v1');
+    assert.deepStrictEqual(install(app, home, written), [], 'nothing to do the second time');
+    fs.writeFileSync(src, 'v2');
+    assert.deepStrictEqual(install(app, home, written), ['link'], 'a new version replaces an untouched copy');
+    fs.writeFileSync(dest, 'mine');
+    fs.writeFileSync(src, 'v3');
+    assert.deepStrictEqual(install(app, home, written), []);
+    assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'mine', 'a copy the user changed is kept');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    assert.ok(fs.existsSync(path.join(ROOT, 'skills', 'link', 'SKILL.md')), 'the app ships /link');
+  });
+
   await check('groups: keys, recipients, typing, last reply, members follow a reopened session', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-team-'));
     const sec = teams.secret(dir);
@@ -344,7 +367,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       const lines = await until(() => { const l = out.split('\n').filter(Boolean); return l.length >= 3 && l; }, 10000);
       const byId = Object.fromEntries(lines.map((l) => JSON.parse(l)).map((m) => [m.id, m]));
       assert.ok(byId[1].result.instructions.includes('send_message'));
-      assert.deepStrictEqual(byId[2].result.tools.map((t) => t.name), ['team_info', 'send_message']);
+      assert.deepStrictEqual(byId[2].result.tools.map((t) => t.name), ['team_info', 'send_message', 'link_chat']);
       assert.ok(byId[3].result.isError && /not reachable/.test(byId[3].result.content[0].text));
     } finally {
       child.kill();
@@ -1645,6 +1668,28 @@ process.stdin.on('data', (d) => {
         assert.strictEqual((await request(PORT, 'POST', '/api/groups/delete', { body: { id: gid }, headers: H })).status, 200);
         assert.strictEqual((await state()).groups.length, 0);
         assert.ok((await state()).terminals.list.some((t) => t.id === ta && !t.exited), 'deleting a group leaves its sessions running');
+
+        // Linking: /link <name> from a chat (team tool), and right-click > Link to chat (/api/link).
+        await request(PORT, 'POST', '/api/rename', { body: { sessionId: SA, name: 'Pulse work' }, headers: H });
+        await request(PORT, 'POST', '/api/rename', { body: { sessionId: SB, name: 'MakerQ quotes' }, headers: H });
+        const none = await T('link', ka, { chat: 'wombat' });
+        assert.ok(none.status === 404 && /MakerQ quotes/.test(none.json.error), 'an unknown name lists the chats');
+        const linked = await T('link', ka, { chat: 'makerq' });
+        assert.strictEqual(linked.status, 200, JSON.stringify(linked.json));
+        assert.ok(/^Linked/.test(linked.json.text) && /"MakerQ quotes"/.test(linked.json.text), linked.json.text);
+        let lg = (await state()).groups;
+        assert.deepStrictEqual([lg.length, lg[0].name, lg[0].members.map((m) => m.role)], [1, 'Pulse work + MakerQ quotes', ['Pulse work', 'MakerQ quotes']]);
+        assert.ok(/^Already linked/.test((await T('link', kb, { chat: 'Pulse work' })).json.text));
+        const link = (body) => request(PORT, 'POST', '/api/link', { body, headers: H });
+        assert.strictEqual((await link({ tid: ta, other: { tid: ta } })).status, 400, 'a chat cannot link to itself');
+        assert.strictEqual((await link({ tid: ta, other: { sessionId: 'nope' } })).status, 400);
+        // A chat outside any group joins the other chat's group.
+        await leave(lg[0].id, tb);
+        const ui = await link({ tid: tb, other: { sessionId: SA } });
+        assert.strictEqual(ui.status, 200, JSON.stringify(ui.json));
+        lg = (await state()).groups;
+        assert.deepStrictEqual([lg.length, lg[0].id, lg[0].members.map((m) => m.tid)], [1, ui.json.id, [ta, tb]]);
+        assert.strictEqual((await request(PORT, 'POST', '/api/groups/delete', { body: { id: ui.json.id }, headers: H })).status, 200);
       } finally {
         sreq.destroy();
       }

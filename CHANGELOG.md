@@ -2,6 +2,11 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.45 (2026-12-13)
+
+- **Link two chats** so they can message each other: right-click a chat, pick **🔗 Link to chat…**, type a few letters of the other chat's name and click it. Or type `/link <chat name>` in a chat. Linked chats share a group (named after both), so either one can ask the other something with send_message. A closed or sleeping chat is reopened, and a chat already in a group brings the other into it. To unlink, right-click and take it out of the group.
+- `/link` comes with the app: it is copied into your Claude skills folder, and a copy you change yourself is left alone. Claude Code asks you before a chat links itself.
+
 ## 1.5.44 (2026-12-10)
 
 - **Apps board** at the top of All sessions: a card for each project you are building. It shows:
