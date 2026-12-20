@@ -335,6 +335,24 @@
   .pg-file { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
   .pg-acts { display: flex; gap: 6px; flex-wrap: wrap; flex: none; }
   a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+  .pg-thumb { flex: none; width: 72px; height: 72px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); padding: 0; overflow: hidden; cursor: zoom-in; }
+  .pg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* picture viewer */
+  .iv { position: fixed; inset: 0; z-index: 48; display: flex; flex-direction: column; background: rgba(8,8,10,.94); color: #eee; }
+  .iv[hidden] { display: none; }
+  .iv-bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); flex-wrap: wrap; }
+  .iv-name { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+  .iv-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .iv-name span { color: #aaa; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .iv-stage { flex: 1; min-height: 0; overflow: auto; display: flex; touch-action: pan-x pan-y; overscroll-behavior: contain;
+    background-image: linear-gradient(45deg, #1b1b1f 25%, transparent 25%, transparent 75%, #1b1b1f 75%), linear-gradient(45deg, #1b1b1f 25%, transparent 25%, transparent 75%, #1b1b1f 75%);
+    background-size: 24px 24px; background-position: 0 0, 12px 12px; }
+  .iv-stage img { display: block; margin: auto; flex: none; user-select: none; -webkit-user-select: none; cursor: zoom-in; }
+  .iv-stage img.fit { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .iv-stage img.big { max-width: none; max-height: none; cursor: zoom-out; }
+  .iv-msg { margin: auto; color: #ccc; padding: 20px; text-align: center; }
+  @media (max-width: 700px) { .iv-bar .btn[data-v="out"], .iv-bar .btn[data-v="in"] { display: none; } }
 
   /* two-pane reader (wiki, skills) */
   .reader { position: absolute; inset: 0; display: grid; grid-template-columns: 320px 1fr; }
@@ -824,10 +842,10 @@
     <section id="pagesView" class="view-pane" hidden>
       <div class="wrap">
         <h2>Pages <span class="count" id="pagesCount"></span><span class="right"><button class="btn ghost small" data-act="pages-refresh">Refresh</button></span></h2>
-        <p class="note">Web pages your chats made, so you can go back to them: pages Claude hosted for you on claude.ai (only you can open them unless you share them), HTML files chats saved on this PC, and every web address Claude gave you in a chat. New ones show up here by themselves.</p>
+        <p class="note">Web pages your chats made, so you can go back to them: pages Claude hosted for you on claude.ai (only you can open them unless you share them), HTML files chats saved on this PC, pictures chats made or saved (click one to view it here), and every web address Claude gave you in a chat. New ones show up here by themselves.</p>
         <div class="pg-tools">
           <input class="search" id="pageSearch" type="search" placeholder="Filter by name, folder or chat" autocomplete="off">
-          <select class="search" id="pageKind" style="width:auto"><option value="">All pages</option><option value="hosted">Hosted on claude.ai</option><option value="local">On this PC</option><option value="link">Links in chats</option></select>
+          <select class="search" id="pageKind" style="width:auto"><option value="">All pages</option><option value="hosted">Hosted on claude.ai</option><option value="local">On this PC</option><option value="link">Links in chats</option><option value="image">Pictures</option></select>
           <label class="switch"><input type="checkbox" id="pageHidden"> Show hidden</label>
         </div>
         <div id="pagesList" class="pg-list"></div>
@@ -886,6 +904,21 @@
 <div class="scrim" data-act="side-close"></div>
 
 <div class="menu-pop" id="pmenu" hidden></div>
+
+<!-- Picture viewer: a preview image a chat made, shown in the app -->
+<div class="iv" id="imgView" hidden role="dialog" aria-modal="true" aria-label="Picture">
+  <div class="iv-bar">
+    <div class="iv-name"><b id="ivName"></b><span id="ivPath"></span></div>
+    <button type="button" class="btn small" data-act="iv-prev" id="ivPrev" title="Previous picture (←)">‹</button>
+    <button type="button" class="btn small" data-act="iv-next" id="ivNext" title="Next picture (→)">›</button>
+    <button type="button" class="btn small" data-act="iv-zoom" data-v="out" title="Zoom out (−)">−</button>
+    <button type="button" class="btn small" data-act="iv-zoom" data-v="fit" id="ivFit" title="Fit to the window, or actual size (0)">Fit</button>
+    <button type="button" class="btn small" data-act="iv-zoom" data-v="in" title="Zoom in (+)">+</button>
+    <button type="button" class="btn small" data-act="iv-folder" id="ivFolder" title="Show the file in its folder">Show in folder</button>
+    <button type="button" class="btn small primary" data-act="iv-close" title="Close (Esc)">✕</button>
+  </div>
+  <div class="iv-stage" id="ivStage"><img id="ivImg" alt="" draggable="false"><div class="iv-msg" id="ivMsg" hidden>This picture can't be shown. It may have been moved or deleted.</div></div>
+</div>
 
 <dialog id="projDlg">
   <form class="dlg" method="dialog" id="projForm">
@@ -1511,7 +1544,8 @@ function webLinks(text) {
   });
 }
 
-function webLinkAt(term, row, col) {
+// The whole line (rows wrapped together) under a cell of the screen, and where the cell is in it.
+function lineAt(term, row, col) {
   const buf = term.buffer.active;
   let top = buf.viewportY + row;
   while (top > 0 && buf.getLine(top) && buf.getLine(top).isWrapped) top--;
@@ -1524,8 +1558,24 @@ function webLinkAt(term, row, col) {
     const next = buf.getLine(r + 1);
     text += l.translateToString(!(next && next.isWrapped));
   }
+  return { text, at };
+}
+function webLinkAt(term, row, col) {
+  const { text, at } = lineAt(term, row, col);
   const hit = webLinks(text).find((w) => at >= w.start && at < w.start + w.len);
   return hit ? text.substr(hit.start, hit.len) : null;
+}
+// A tapped picture path (phone): the PC says which text is a picture file that exists.
+async function imageTap(term, row, col, id) {
+  const { text, at } = lineAt(term, row, col);
+  if (!/\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)/i.test(text)) return;
+  const t = S && S.terminals.list.find((x) => x.id === id);
+  const cwd = (t && t.cwd) || null;
+  try {
+    const r = await api('/api/images/find', { line: text, cwd });
+    const hit = r.links.find((l) => at >= l.start && at < l.start + l.len);
+    if (hit) openImage([{ path: text.substr(hit.start, hit.len), cwd }]);
+  } catch { /* not a picture */ }
 }
 
 // Paths Claude prints become links that open their folder. The server says which text
@@ -1561,7 +1611,7 @@ function pathLinks(term, id) {
           range: { start: at(f.start), end: at(f.start + f.len - 1) },
           text: p,
           decorations: { pointerCursor: true, underline: true },
-          activate: () => (f.web ? openWeb(p) : openPath(p, cwd)),
+          activate: () => (f.web ? openWeb(p) : IMG_FILE_RE.test(p) ? openImage([{ path: p, cwd }]) : openPath(p, cwd)),
         };
       }) : undefined); };
       const key = cwd + '\n' + text;
@@ -1692,6 +1742,7 @@ function touchScroll(term, el, id) {
       const row = Math.floor((tapY - r.top) / h);
       const url = col >= 0 && row >= 0 && row < term.rows ? webLinkAt(term, row, col) : null;
       if (url) { e.preventDefault(); e.stopPropagation(); openWeb(url); }
+      else if (col >= 0 && row >= 0 && row < term.rows) imageTap(term, row, col, id);
     }
     lastY = null;
   }, { capture: true });
@@ -4032,6 +4083,7 @@ async function openChat(sid) {
 
 // ---- pages ------------------------------------------------------------------------------
 let pages = null;
+let pagesShown = null; // the pages the list shows now, in its order
 async function loadPages() {
   if (!pages) $('#pagesList').html = '<div class="empty">Reading your chats… the first time takes a few seconds.</div>';
   try { pages = (await api('/api/pages')).pages; } catch (e) { toast(e.message, true); pages = pages || []; }
@@ -4055,8 +4107,159 @@ function linkCard(p) {
     <button type="button" class="btn small ghost" data-act="page-hide" data-id="${p.id}" data-v="${p.hidden ? '0' : '1'}">${p.hidden ? 'Unhide' : 'Hide'}</button></div></div>`;
 }
 
+function imageCard(p) {
+  const meta = [
+    '<span class="tag">Picture</span>',
+    p.at ? `<span title="${esc(new Date(p.at).toLocaleString())}">${esc(ago(p.at))}</span>` : '',
+    p.sessionId ? `<span>from <button type="button" class="lnk" data-act="page-chat" data-sid="${esc(p.sessionId)}" title="Go to the chat that made it">${esc(p.chat || 'a chat')}</button></span>` : '',
+    `<span class="pg-file">${esc(home(p.file))}</span>`,
+  ].join('');
+  return `<div class="pg-card${p.hidden ? ' off' : ''}"><button type="button" class="pg-thumb" data-act="page-img" data-id="${p.id}" title="View"><img loading="lazy" alt="" src="${esc(imgSrc(p.file))}"></button>
+    <div class="pg-main"><button type="button" class="pg-title" data-act="page-img" data-id="${p.id}">${esc(p.title)}</button><div class="pg-meta">${meta}</div></div>
+    <div class="pg-acts"><button type="button" class="btn small primary" data-act="page-img" data-id="${p.id}">View</button>
+    ${ON_PHONE ? '' : `<button type="button" class="btn small" data-act="page-folder" data-id="${p.id}">Show in folder</button>`}
+    <button type="button" class="btn small ghost" data-act="page-hide" data-id="${p.id}" data-v="${p.hidden ? '0' : '1'}">${p.hidden ? 'Unhide' : 'Hide'}</button></div></div>`;
+}
+
+// ---- picture viewer ---------------------------------------------------------------------
+// Shows a picture file from this PC (a preview a chat rendered) in the app, on the PC and the phone.
+// Wheel, pinch, + and − zoom; double-click or double-tap swaps fit and actual size; arrows
+// or a swipe go through the other pictures it was opened with.
+const IMG_FILE_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
+const imgSrc = (p, cwd) => '/api/image?path=' + encodeURIComponent(p) + (cwd ? '&cwd=' + encodeURIComponent(cwd) : '');
+
+const iv = { list: [], i: 0, scale: 0, fit: 1 };
+function openImage(list, i = 0) {
+  if (!list.length) return;
+  iv.list = list;
+  iv.i = Math.max(0, Math.min(i, list.length - 1));
+  $('#imgView').hidden = false;
+  ivShow();
+}
+function closeImage() {
+  $('#imgView').hidden = true;
+  $('#ivImg').removeAttribute('src');
+}
+function ivShow() {
+  const it = iv.list[iv.i];
+  const n = iv.list.length;
+  const img = $('#ivImg');
+  $('#ivName').textContent = it.title || String(it.path).split(/[\\/]/).pop();
+  $('#ivPath').textContent = home(it.path) + (n > 1 ? `  ·  ${iv.i + 1} of ${n}` : '');
+  $('#ivPrev').hidden = $('#ivNext').hidden = n < 2;
+  $('#ivFolder').hidden = ON_PHONE;
+  $('#ivMsg').hidden = true;
+  img.hidden = false;
+  img.style.width = img.style.height = '';
+  iv.scale = 0;
+  img.onload = () => ivZoom(0);
+  img.onerror = () => { img.hidden = true; $('#ivMsg').hidden = false; };
+  img.src = imgSrc(it.path, it.cwd);
+}
+function ivFitScale() {
+  const img = $('#ivImg');
+  const st = $('#ivStage');
+  const w = img.naturalWidth || 1;
+  const h = img.naturalHeight || 1;
+  return Math.min(st.clientWidth / w, st.clientHeight / h, 1);
+}
+// scale 0 = fit the window. (cx, cy): the point on screen that stays put while zooming.
+function ivZoom(scale, cx, cy) {
+  const img = $('#ivImg');
+  const st = $('#ivStage');
+  if (!img.naturalWidth) return;
+  const fit = ivFitScale();
+  if (scale && scale <= fit * 1.001) scale = 0;
+  const r = st.getBoundingClientRect();
+  const px = cx === undefined ? r.width / 2 : cx - r.left;
+  const py = cy === undefined ? r.height / 2 : cy - r.top;
+  const ir = img.getBoundingClientRect();
+  const fx = ir.width ? (px + r.left - ir.left) / ir.width : 0.5;
+  const fy = ir.height ? (py + r.top - ir.top) / ir.height : 0.5;
+  const s = Math.min(scale || fit, 16);
+  iv.scale = scale ? s : 0;
+  img.style.width = Math.round(img.naturalWidth * s) + 'px';
+  img.style.height = Math.round(img.naturalHeight * s) + 'px';
+  img.classList.toggle('big', !!iv.scale);
+  $('#ivFit').textContent = iv.scale ? 'Fit' : '100%';
+  if (iv.scale) {
+    const nr = img.getBoundingClientRect();
+    st.scrollLeft += nr.left + fx * nr.width - (r.left + px);
+    st.scrollTop += nr.top + fy * nr.height - (r.top + py);
+  }
+}
+const ivNow = () => iv.scale || ivFitScale();
+function ivStep(d) {
+  if (iv.list.length < 2) return;
+  iv.i = (iv.i + d + iv.list.length) % iv.list.length;
+  ivShow();
+}
+function ivToggle(cx, cy) {
+  const fit = ivFitScale();
+  ivZoom(iv.scale ? 0 : Math.max(1, fit * 2.5), cx, cy);
+}
+$('#ivStage').addEventListener('wheel', (e) => {
+  e.preventDefault();
+  ivZoom(ivNow() * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+}, { passive: false });
+$('#ivStage').addEventListener('dblclick', (e) => ivToggle(e.clientX, e.clientY));
+$('#ivStage').addEventListener('click', (e) => { if (e.target.id === 'ivStage' && !iv.scale) closeImage(); });
+{
+  // Touch: pinch to zoom, double-tap to swap fit and close up, swipe sideways for the next picture.
+  let pinch = null, swipe = null, lastTap = 0;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const st = $('#ivStage');
+  st.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      pinch = { d: dist(e.touches), s: ivNow() };
+      swipe = null;
+    } else if (e.touches.length === 1) {
+      swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    }
+  }, { passive: true });
+  st.addEventListener('touchmove', (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const t = e.touches;
+    ivZoom(pinch.s * dist(t) / pinch.d, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  }, { passive: false });
+  st.addEventListener('touchend', (e) => {
+    if (pinch) { if (e.touches.length < 2) pinch = null; return; }
+    if (!swipe || e.changedTouches.length !== 1) return;
+    const c = e.changedTouches[0];
+    const dx = c.clientX - swipe.x;
+    const dy = c.clientY - swipe.y;
+    if (!iv.scale && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) ivStep(dx < 0 ? 1 : -1);
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - swipe.t < 300) {
+      if (Date.now() - lastTap < 320) { e.preventDefault(); ivToggle(c.clientX, c.clientY); lastTap = 0; } else lastTap = Date.now();
+    }
+    swipe = null;
+  });
+}
+window.addEventListener('resize', () => { if (!$('#imgView').hidden && !iv.scale) ivZoom(0); });
+document.addEventListener('keydown', (e) => {
+  if ($('#imgView').hidden) return;
+  const k = e.key;
+  if (k === 'Escape') closeImage();
+  else if (k === 'ArrowLeft') ivStep(-1);
+  else if (k === 'ArrowRight') ivStep(1);
+  else if (k === '+' || k === '=') ivZoom(ivNow() * 1.25);
+  else if (k === '-' || k === '_') ivZoom(ivNow() / 1.25);
+  else if (k === '0') ivZoom(iv.scale ? 0 : 1);
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+// The picture pages the list shows (in its order), so the viewer can go through them.
+function openImagePage(id) {
+  let list = (pagesShown || pages || []).filter((p) => p.kind === 'image');
+  if (!list.some((p) => p.id === id)) list = (pages || []).filter((p) => p.id === id);
+  openImage(list.map((p) => ({ path: p.file, title: p.title })), list.findIndex((p) => p.id === id));
+}
+
 function pageCard(p) {
   if (p.kind === 'link') return linkCard(p);
+  if (p.kind === 'image') return imageCard(p);
   const hosted = p.kind === 'hosted';
   const title = hosted ? `<a class="pg-title" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>`
     : ON_PHONE ? `<span class="pg-title">${esc(p.title)}</span>`
@@ -4089,6 +4292,7 @@ function renderPages() {
   $('#pagesNum').textContent = visible.length || '';
   const list = pages.filter((p) => (showHidden || !p.hidden) && (!kind || p.kind === kind) &&
     (!q || [p.title, p.description, p.file, p.url, p.chat, p.cwd].some((x) => x && String(x).toLowerCase().includes(q))));
+  pagesShown = list;
   const hiddenN = pages.length - visible.length;
   $('#pagesCount').textContent = list.length === visible.length || !visible.length ? String(visible.length || '') : `${list.length} of ${visible.length}`;
   $('#pagesList').html = list.length ? list.map(pageCard).join('')
@@ -4128,8 +4332,9 @@ async function runSearch() {
   // Pages whose name, description or file has every word, above the chats.
   const pm = (pages || []).filter((p) => !p.hidden && words.every((w) => [p.title, p.description, p.file, p.url, p.chat].join(' ').toLowerCase().includes(w))).slice(0, 5);
   const pageItem = (p) => {
-    const inner = `<span class="nt"><b>${markWords(p.title, words)}</b><span class="tag">${p.kind === 'hosted' ? (p.doc ? 'Doc' : 'Hosted') : p.kind === 'link' ? 'Link' : 'On this PC'}</span></span>
+    const inner = `<span class="nt"><b>${markWords(p.title, words)}</b><span class="tag">${p.kind === 'hosted' ? (p.doc ? 'Doc' : 'Hosted') : p.kind === 'link' ? 'Link' : p.kind === 'image' ? 'Picture' : 'On this PC'}</span></span>
       <span class="ns">${p.description ? markWords(p.description, words) : esc(p.file ? home(p.file) : p.url)}</span>`;
+    if (p.kind === 'image') return `<button type="button" class="hs-item" data-act="page-img" data-id="${p.id}" title="View the picture">${inner}</button>`;
     if (p.kind === 'link') return `<button type="button" class="hs-item" data-act="page-web" data-url="${esc(p.url)}" title="${esc(p.url)}">${inner}</button>`;
     if (p.kind === 'hosted') return `<a class="hs-item" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Open the page">${inner}</a>`;
     return ON_PHONE ? `<div class="hs-item">${inner}</div>` : `<button type="button" class="hs-item" data-act="page-open" data-id="${p.id}" title="Open in your browser">${inner}</button>`;
@@ -4720,6 +4925,12 @@ document.addEventListener('click', async (e) => {
     case 'page-open': await act('/api/paths/page', { id: b.dataset.id, how: 'open' }, 'Opening in your browser…'); break;
     case 'page-folder': await act('/api/paths/page', { id: b.dataset.id, how: 'folder' }); break;
     case 'page-web': await openWeb(b.dataset.url); break;
+    case 'page-img': $('#hsPop').hidden = true; openImagePage(b.dataset.id); break;
+    case 'iv-close': closeImage(); break;
+    case 'iv-prev': ivStep(-1); break;
+    case 'iv-next': ivStep(1); break;
+    case 'iv-zoom': ivZoom(b.dataset.v === 'fit' ? (iv.scale ? 0 : 1) : ivNow() * (b.dataset.v === 'in' ? 1.25 : 0.8)); break;
+    case 'iv-folder': { const it = iv.list[iv.i]; if (it) await openPath(it.path, it.cwd); break; }
     case 'page-copy': copyPlain(b.dataset.url, 'Link copied'); break;
     case 'page-hide': {
       const hide = b.dataset.v === '1';

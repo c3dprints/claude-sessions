@@ -2,6 +2,11 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.50
+
+- A picture viewer in the app, on the PC and the phone. A picture path a chat prints (a preview it rendered, a sketch, a photo) opens in it: click it on the PC, tap it on the phone. Zoom with the wheel, a pinch, + and −, or double-click / double-tap; Fit swaps fit-to-window and actual size; Esc or ✕ closes it.
+- Pages lists the pictures chats named that are still on this PC, with thumbnails ("Pictures" in the menu). View opens them in the viewer, and the arrows or a swipe go through the rest of the list. On the PC, Show in folder opens their folder.
+
 ## 1.5.49
 
 - Pages now lists every web address Claude gave you in any chat (a dev server, a tailnet link, a download, a store or docs page), one entry each with the chat it came from and the line it was on. Pick "Links in chats" to see only those. Open sends it to your browser (Chrome on the phone), and Copy link and Hide work like on other pages. The search box at the top finds them too.

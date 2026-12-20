@@ -183,6 +183,8 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     fs.mkdirSync(site);
     const pageFile = path.join(site, 'stats.html');
     fs.writeFileSync(pageFile, '<html><head><title>Shop &amp; Stats</title></head></html>');
+    fs.mkdirSync(path.join(site, 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(site, 'shots', 'preview.png'), 'png');
     const tplDir = path.join(dir, '.claude', 'skills', 'shop');
     fs.mkdirSync(tplDir, { recursive: true });
     fs.writeFileSync(path.join(tplDir, 'template.html'), '<title>__TITLE__</title>');
@@ -197,7 +199,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     fs.writeFileSync(f1,
       U('make a stats page for the printer farm', 1) +
       A([{ type: 'text', text: 'The site runs at **http://127.0.0.1:5173/**. Docs: [Vite guide](https://vite.dev/guide/). Not https://example.com/x nor https://claude.ai/artifact/AbC123xyz.' }], 1) +
-      A([{ type: 'text', text: 'Still at http://127.0.0.1:5173/.' }], 2) +
+      A([{ type: 'text', text: 'Still at http://127.0.0.1:5173/. Preview: `shots/preview.png`, old one gone.png.' }], 2) +
       A([{ type: 'text', text: 'Here is the plan for the Printer Farm stats.' }], 2) +
       A([{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: pageFile, content: '<html>' } }], 3) +
       A([{ type: 'tool_use', id: 'w2', name: 'Write', input: { file_path: path.join(tplDir, 'template.html'), content: 'x' } }], 3) +
@@ -244,9 +246,11 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     const links = pages.filter((p) => p.kind === 'link');
     assert.deepStrictEqual(links.map((p) => p.url).sort(), ['http://127.0.0.1:5173/', 'https://vite.dev/guide/'], 'addresses Claude gave, not dummy or hosted ones');
     const dev = links.find((p) => p.url.includes('5173'));
-    assert.ok(dev.versions === 2 && dev.sessionId === S1 && dev.description === 'Still at http://127.0.0.1:5173/.' && dev.at === Date.parse(ts(2)), 'one entry, the newest mention');
+    assert.ok(dev.versions === 2 && dev.sessionId === S1 && dev.description === 'Still at http://127.0.0.1:5173/. Preview: shots/preview.png, old one gone.png.' && dev.at === Date.parse(ts(2)), 'one entry, the newest mention');
     assert.strictEqual(links.find((p) => p.url.includes('vite')).title, 'Vite guide', 'the link text names it');
-    assert.strictEqual(pages.length, 7);
+    const pics = pages.filter((p) => p.kind === 'image');
+    assert.deepStrictEqual(pics.map((p) => [p.file, p.title, p.sessionId]), [[path.join(site, 'shots', 'preview.png'), 'preview.png', S1]], 'a picture a reply named, found from the chat folder; a missing one is left out');
+    assert.strictEqual(pages.length, 8);
 
     const r = ix.search('printer   FARM');
     assert.strictEqual(r.length, 1);
@@ -277,7 +281,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     await ix.refresh(0);
     assert.strictEqual(ix.search('penguin').length, 1);
     assert.strictEqual(ix.search('printer farm')[0].count, 2, 'old lines are not read twice');
-    assert.strictEqual(ix.pages().length, 7);
+    assert.strictEqual(ix.pages().length, 8);
     // A chat that is deleted leaves the index.
     fs.unlinkSync(f1);
     await ix.refresh(0);
@@ -922,6 +926,26 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       assert.strictEqual(o.status, 200, JSON.stringify(o.json));
       assert.strictEqual(o.json.path, fx.work);
       assert.strictEqual((await request(PORT, 'POST', '/api/paths/open', { body: { path: path.join(fx.work, 'nope.txt') }, headers: H })).status, 404);
+    });
+
+    await check('http: a picture file is shown for the viewer, nothing else is', async () => {
+      const pic = path.join(fx.work, 'my preview.png');
+      const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+      fs.writeFileSync(pic, png);
+      fs.writeFileSync(path.join(fx.work, 'notes.txt'), 'secret');
+      const line = `Saved ${pic} for you`;
+      const f = await request(PORT, 'POST', '/api/images/find', { body: { line: line + ' and notes.txt', cwd: fx.work }, headers: H });
+      assert.deepStrictEqual(f.json.links, [{ start: 6, len: pic.length }], 'only the picture, spaces and all');
+      const g = await request(PORT, 'GET', '/api/image?path=' + encodeURIComponent('my preview.png') + '&cwd=' + encodeURIComponent(fx.work));
+      assert.strictEqual(g.status, 200);
+      assert.strictEqual(g.headers['content-type'], 'image/png');
+      assert.strictEqual(Number(g.headers['content-length']), png.length);
+      assert.ok(/sandbox/.test(g.headers['content-security-policy']));
+      const again = await request(PORT, 'GET', '/api/image?path=' + encodeURIComponent(pic), { headers: { 'If-None-Match': g.headers.etag } });
+      assert.strictEqual(again.status, 304, 'unchanged: not sent again');
+      assert.strictEqual((await request(PORT, 'GET', '/api/image?path=' + encodeURIComponent(path.join(fx.work, 'notes.txt')))).status, 400, 'not a picture');
+      assert.strictEqual((await request(PORT, 'GET', '/api/image?path=' + encodeURIComponent(path.join(fx.work, 'gone.png')))).status, 404);
+      assert.strictEqual((await request(PORT, 'GET', '/api/image?path=x.png')).status, 400, 'a relative path needs its folder');
     });
 
     await check('http: oversized body is rejected', async () => {

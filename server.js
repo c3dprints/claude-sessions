@@ -1222,6 +1222,31 @@ function send(res, code, body, type = 'application/json; charset=utf-8') {
   res.end(data);
 }
 
+// A picture file for the app's viewer: image files only, up to 60 MB. An SVG is sandboxed
+// so a script inside it cannot run if the address is opened as a page.
+function sendImage(req, res, url) {
+  const cwd = url.searchParams.get('cwd');
+  const p = url.searchParams.get('path') || '';
+  const full = p.length < 1000 ? paths.resolve(p, cwd && path.isAbsolute(cwd) ? cwd : null) : null;
+  const type = full && paths.imageType(full);
+  if (!type) return send(res, 400, { error: 'that is not a picture file' });
+  let st;
+  try { st = fs.statSync(full); } catch { return send(res, 404, { error: 'that picture is not there any more' }); }
+  if (!st.isFile()) return send(res, 404, { error: 'that picture is not there any more' });
+  if (st.size > 60 * 1024 * 1024) return send(res, 413, { error: 'that picture is too big to show' });
+  const tag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const head = {
+    'Content-Type': type,
+    'Cache-Control': 'private, no-cache',
+    ETag: tag,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+  };
+  if (req.headers['if-none-match'] === tag) { res.writeHead(304, head); return res.end(); }
+  res.writeHead(200, { ...head, 'Content-Length': st.size });
+  fs.createReadStream(full).on('error', () => res.destroy()).pipe(res);
+}
+
 function readBody(req, limit = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -1816,6 +1841,13 @@ const routes = {
     return { ok: true, path: full };
   },
 
+  // Image files in a line of terminal text, for the picture viewer (the phone too).
+  'POST /api/images/find': (b) => {
+    const cwd = typeof b.cwd === 'string' && path.isAbsolute(b.cwd) ? b.cwd : null;
+    const line = typeof b.line === 'string' ? b.line : '';
+    return { links: paths.findPaths(line, cwd).filter((l) => paths.imageType(line.substr(l.start, l.len))) };
+  },
+
   // Opens a web link in the default browser (PC only, like every /api/paths/ call).
   'POST /api/paths/url': (b) => {
     const href = paths.webUrl(b.url);
@@ -2238,6 +2270,8 @@ async function handle(req, res, isRemote = false) {
     try { return send(res, 200, fs.readFileSync(path.join(APP_DIR, 'public', file)), type); } catch { return send(res, 404, { error: 'missing' }); }
   }
   if (req.method === 'GET' && url.pathname === '/api/term/stream') return openStream(req, res);
+
+  if (req.method === 'GET' && url.pathname === '/api/image') return sendImage(req, res, url);
 
   const route = routes[`${req.method} ${url.pathname}`];
   if (!route) return send(res, 404, { error: 'not found' });

@@ -68,7 +68,7 @@ More help, including how to uninstall, is in the [wiki](https://github.com/c3dpr
 - **Fold the sidebar** (button next to Settings): shrinks the left side to icons and letter badges for more room in terminals and chats.
 - **Notifications**: on the PC and on paired phones when a chat finishes or needs you.
 - **Search all chats**: the box at the top right finds words in everything you and Claude said, in every chat.
-- **Pages**: every web page your chats made (hosted on claude.ai or saved on this PC) and every web address Claude gave you in a chat, in one list.
+- **Pages**: every web page your chats made (hosted on claude.ai or saved on this PC) every web address Claude gave you in a chat, and the pictures chats made (shown in a built-in viewer), in one list.
 - **Quick keys** (Settings): your own shortcuts that type a command into the chat, like Ctrl+S for /shop.
 - **Memory and sleep**: each chat shows its memory use; idle chats in the app can be put to sleep (by hand or after a set time) and woken again with the conversation intact.
 - **Guidelines** (project page): edit the project folder's CLAUDE.md, the instructions Claude follows in every chat there.
