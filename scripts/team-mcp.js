@@ -14,7 +14,7 @@ const TOKEN = process.env.CS_TEAM_TOKEN || '';
 
 const GENERAL = 'This session runs in Claude Sessions, where the user can put several sessions in a named group so they work together, ' +
   'for example one researching while another builds. Use team_info to see your group, your role and your teammates, and send_message to ' +
-  'message a teammate. When the user asks to link this chat with another chat (/link), use link_chat. Messages from teammates arrive as a prompt that starts with "[Team message from <role> ...]". ' +
+  'message a teammate. When the user asks to link this chat with another chat (/link), use link_chat; to find the chat that works on something (/handoff), use find_chat. Messages from teammates arrive as a prompt that starts with "[Team message from <role> ...]". ' +
   'Keep messages short and self-contained, and do not send a message only to acknowledge or say thanks.';
 
 const TOOLS = [
@@ -37,8 +37,18 @@ const TOOLS = [
     },
   },
   {
+    name: 'find_chat',
+    description: 'Finds the user\'s chats in Claude Sessions that work on a topic (an app, project or job, like "pocketz android app"), best match first, with each chat\'s id, project, folder, last activity and a line it wrote. Use it to hand work to the chat that handles it.',
+    inputSchema: {
+      type: 'object',
+      properties: { topic: { type: 'string', description: 'A few words naming the app, project or job.' } },
+      required: ['topic'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'link_chat',
-    description: 'Links this session with another chat in Claude Sessions, by the chat\'s name as the user sees it, so the two can message each other (they join one group). Use it only when the user asks to link chats, for example with /link. A closed chat is reopened.',
+    description: 'Links this session with another chat in Claude Sessions, by the chat\'s name as the user sees it or its id from find_chat, so the two can message each other (they join one group). Use it only when the user asks to link chats or hand work to another chat (/link, /handoff). A closed chat is reopened.',
     inputSchema: {
       type: 'object',
       properties: { chat: { type: 'string', description: 'The other chat\'s name, or a few words of it, as the user gave it.' } },
@@ -98,6 +108,7 @@ async function handle(msg) {
       let r;
       if (name === 'team_info') r = await call('info');
       else if (name === 'send_message') r = await call('send', { to: args.to, message: args.message });
+      else if (name === 'find_chat') r = await call('find', { topic: args.topic });
       else if (name === 'link_chat') r = await call('link', { chat: args.chat });
       else return error(id, -32602, `unknown tool ${name}`);
       return reply(id, { content: [{ type: 'text', text: r.text }], isError: !r.ok });

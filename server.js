@@ -614,7 +614,7 @@ function claudeCommand(resumeId, mcpFile, scopeFile) {
   const scope = scopeFile ? ` --append-system-prompt-file ${q(scopeFile)}` : '';
   // Both flags take a list, so they go before --resume, which ends it. link_chat is left
   // out: Claude Code asks the user before a chat links itself to another one.
-  const team = mcpFile ? ` --mcp-config ${q(mcpFile)} --allowedTools mcp__${teams.MCP_NAME}__team_info,mcp__${teams.MCP_NAME}__send_message` : '';
+  const team = mcpFile ? ` --mcp-config ${q(mcpFile)} --allowedTools mcp__${teams.MCP_NAME}__team_info,mcp__${teams.MCP_NAME}__send_message,mcp__${teams.MCP_NAME}__find_chat` : '';
   return cmd + scope + team + (resumeId ? ` --resume ${resumeId}` : '');
 }
 
@@ -994,6 +994,40 @@ function linkCandidates(exceptTid) {
     out.push({ ref: { sessionId: c.sessionId }, name: chatName(null, c.sessionId), open: false });
   }
   return out;
+}
+
+// The chats that work on a topic ("pocketz app", "makerq quotes"), best first: words in the
+// chat's name, its project or folder count most, then how often its messages mention them;
+// a chat quiet for over 30 days counts half.
+function findChats(topic, exceptSid) {
+  const words = [...new Set(String(topic || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2))].slice(0, 6);
+  if (!words.length) return [];
+  const found = new Map();
+  for (const w of words) {
+    for (const r of chatIndex.search(w, { limit: 300, titleOf: chatTitle })) {
+      const e = found.get(r.sessionId) || { ...r, score: 0 };
+      e.score += Math.min(r.count, 20);
+      found.set(r.sessionId, e);
+    }
+  }
+  const liveIds = new Set(live.map((x) => x.sessionId));
+  const inApp = new Set(appTerminals().filter((t) => !t.exited && t.sessionId).map((t) => t.sessionId));
+  const out = [];
+  for (const e of found.values()) {
+    if (e.sessionId === exceptSid || store.state.archived[e.sessionId]) continue;
+    const name = chatTitle(e.sessionId) || 'Untitled chat';
+    const pid = projectOf(store.state, { sessionId: e.sessionId, cwd: e.cwd });
+    const p = store.state.projects.find((x) => x.id === pid);
+    const has = (txt) => words.filter((w) => String(txt || '').toLowerCase().includes(w)).length;
+    let score = e.score + has(name) * 15 + has(p && p.name) * 10 + has(e.cwd) * 8;
+    if (Date.now() - (e.when || 0) > 30 * 86400000) score /= 2;
+    out.push({
+      sessionId: e.sessionId, name, project: p ? p.name : null, cwd: e.cwd, when: e.when, score,
+      state: inApp.has(e.sessionId) ? 'open in the app' : liveIds.has(e.sessionId) ? 'open outside the app' : 'closed',
+      sample: e.hits && e.hits[0] ? e.hits[0].text : '',
+    });
+  }
+  return out.sort((a, b) => b.score - a.score || (b.when || 0) - (a.when || 0)).slice(0, 6);
 }
 
 function findChat(list, wanted) {
@@ -1543,9 +1577,31 @@ const routes = {
   // ---- the team MCP server of each session (scripts/team-mcp.js); handle() keeps these off the phone
   'POST /api/team/info': async (b, url, req) => ({ text: teamInfo(teamCaller(req)) }),
 
-  // /link <chat name>: links the calling chat with the chat of that name.
+  // /handoff: which chats work on a topic.
+  'POST /api/team/find': async (b, url, req) => {
+    const tid = teamCaller(req);
+    const topic = String(b.topic || '').trim().slice(0, 200);
+    if (!topic) throw fail(400, 'Say what the chat works on, for example "pocketz android app".');
+    await chatIndex.refresh(3000);
+    const me = appTerminals().find((t) => t.id === tid);
+    const list = findChats(topic, me && me.sessionId);
+    if (!list.length) return { text: `No chat mentions "${topic}".` };
+    const day = (t) => (t ? new Date(t).toISOString().slice(0, 10) : 'unknown');
+    return { text: `Chats about "${topic}", best match first. Pass the id to link_chat.\n` + list.map((c, i) =>
+      `${i + 1}. "${c.name}" id ${c.sessionId}${c.project ? `, project ${c.project}` : ''}, folder ${c.cwd || 'unknown'}, last active ${day(c.when)}, ${c.state}${c.sample ? `\n   says: ${c.sample.replace(/\s+/g, ' ').slice(0, 160)}` : ''}`).join('\n') };
+  },
+
+  // /link <chat name or id>: links the calling chat with that chat.
   'POST /api/team/link': async (b, url, req) => {
     const tid = teamCaller(req);
+    if (sessions.UUID_RE.test(String(b.chat || '').trim())) {
+      const sid = String(b.chat).trim();
+      if (!sessions.findTranscript(CLAUDE_DIR, sid) && !store.state.closed.some((c) => c.sessionId === sid)) throw fail(404, 'No chat has that id.');
+      const r = await linkChats({ tid }, { sessionId: sid });
+      const me = r.group.members.find((m) => m.tid === tid);
+      const mates = r.group.members.filter((m) => m.tid !== tid).map((m) => `"${m.role}"`).join(', ');
+      return { text: `${r.already ? 'Already linked' : 'Linked'}: group "${r.group.name}". You are "${me.role}"; message ${mates} with send_message.` };
+    }
     const list = linkCandidates(tid);
     const found = findChat(list, b.chat);
     const names = (xs) => xs.slice(0, 15).map((c) => `- ${c.name}${c.open ? '' : ' (closed; linking reopens it)'}`).join('\n');

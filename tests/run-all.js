@@ -317,6 +317,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.strictEqual(fs.readFileSync(dest, 'utf8'), 'mine', 'a copy the user changed is kept');
     fs.rmSync(tmp, { recursive: true, force: true });
     assert.ok(fs.existsSync(path.join(ROOT, 'skills', 'link', 'SKILL.md')), 'the app ships /link');
+    assert.ok(fs.existsSync(path.join(ROOT, 'skills', 'handoff', 'SKILL.md')), 'and /handoff');
   });
 
   await check('groups: keys, recipients, typing, last reply, members follow a reopened session', () => {
@@ -367,7 +368,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       const lines = await until(() => { const l = out.split('\n').filter(Boolean); return l.length >= 3 && l; }, 10000);
       const byId = Object.fromEntries(lines.map((l) => JSON.parse(l)).map((m) => [m.id, m]));
       assert.ok(byId[1].result.instructions.includes('send_message'));
-      assert.deepStrictEqual(byId[2].result.tools.map((t) => t.name), ['team_info', 'send_message', 'link_chat']);
+      assert.deepStrictEqual(byId[2].result.tools.map((t) => t.name), ['team_info', 'send_message', 'find_chat', 'link_chat']);
       assert.ok(byId[3].result.isError && /not reachable/.test(byId[3].result.content[0].text));
     } finally {
       child.kill();
@@ -1672,6 +1673,10 @@ process.stdin.on('data', (d) => {
         // Linking: /link <name> from a chat (team tool), and right-click > Link to chat (/api/link).
         await request(PORT, 'POST', '/api/rename', { body: { sessionId: SA, name: 'Pulse work' }, headers: H });
         await request(PORT, 'POST', '/api/rename', { body: { sessionId: SB, name: 'MakerQ quotes' }, headers: H });
+        // /handoff: find_chat names chats by topic; link_chat also takes a chat's id.
+        assert.strictEqual((await T('find', ka, { topic: ' ' })).status, 400);
+        assert.match((await T('find', ka, { topic: 'zebrafishquux' })).json.text, /^No chat mentions/);
+        assert.strictEqual((await T('link', ka, { chat: '12345678-1234-4234-8234-123456789abc' })).status, 404, 'an unknown id');
         const none = await T('link', ka, { chat: 'wombat' });
         assert.ok(none.status === 404 && /MakerQ quotes/.test(none.json.error), 'an unknown name lists the chats');
         const linked = await T('link', ka, { chat: 'makerq' });
