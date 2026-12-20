@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.49
+
+- Pages now lists every web address Claude gave you in any chat (a dev server, a tailnet link, a download, a store or docs page), one entry each with the chat it came from and the line it was on. Pick "Links in chats" to see only those. Open sends it to your browser (Chrome on the phone), and Copy link and Hide work like on other pages. The search box at the top finds them too.
+
 ## 1.5.48 (2026-12-19)
 
 - In the Portals app 1.4.10 and later, **every link you tap in a chat opens in Chrome**, including your PC's own pages, and Portals stays on the chat. Older Portals versions keep the 1.5.46 behaviour.

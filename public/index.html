@@ -824,10 +824,10 @@
     <section id="pagesView" class="view-pane" hidden>
       <div class="wrap">
         <h2>Pages <span class="count" id="pagesCount"></span><span class="right"><button class="btn ghost small" data-act="pages-refresh">Refresh</button></span></h2>
-        <p class="note">Web pages your chats made, so you can go back to them: pages Claude hosted for you on claude.ai (only you can open them unless you share them) and HTML files chats saved on this PC. New ones show up here by themselves.</p>
+        <p class="note">Web pages your chats made, so you can go back to them: pages Claude hosted for you on claude.ai (only you can open them unless you share them), HTML files chats saved on this PC, and every web address Claude gave you in a chat. New ones show up here by themselves.</p>
         <div class="pg-tools">
           <input class="search" id="pageSearch" type="search" placeholder="Filter by name, folder or chat" autocomplete="off">
-          <select class="search" id="pageKind" style="width:auto"><option value="">All pages</option><option value="hosted">Hosted on claude.ai</option><option value="local">On this PC</option></select>
+          <select class="search" id="pageKind" style="width:auto"><option value="">All pages</option><option value="hosted">Hosted on claude.ai</option><option value="local">On this PC</option><option value="link">Links in chats</option></select>
           <label class="switch"><input type="checkbox" id="pageHidden"> Show hidden</label>
         </div>
         <div id="pagesList" class="pg-list"></div>
@@ -4038,7 +4038,25 @@ async function loadPages() {
   renderPages();
 }
 
+function linkCard(p) {
+  let host = p.url;
+  try { const u = new URL(p.url); host = u.host + (u.pathname.length > 1 ? u.pathname : ''); } catch { /* shown as written */ }
+  const meta = [
+    '<span class="tag">Link</span>',
+    p.at ? `<span title="${esc(new Date(p.at).toLocaleString())}">${p.versions > 1 ? 'last given' : 'given'} ${esc(ago(p.at))}</span>` : '',
+    p.versions > 1 ? `<span>${p.versions} times</span>` : '',
+    p.sessionId ? `<span>in <button type="button" class="lnk" data-act="page-chat" data-sid="${esc(p.sessionId)}" title="Go to the chat that gave it">${esc(p.chat || 'a chat')}</button></span>` : '',
+  ].join('');
+  return `<div class="pg-card${p.hidden ? ' off' : ''}"><div class="pg-ico" aria-hidden="true">🔗</div>
+    <div class="pg-main"><button type="button" class="pg-title" data-act="page-web" data-url="${esc(p.url)}" title="${esc(p.url)}">${esc(p.title && p.title !== p.url ? p.title : host)}</button>
+    ${p.description ? `<div class="pg-desc">${esc(p.description)}</div>` : ''}<div class="pg-meta">${meta}<span class="pg-file">${esc(p.url)}</span></div></div>
+    <div class="pg-acts"><button type="button" class="btn small primary" data-act="page-web" data-url="${esc(p.url)}">Open</button>
+    <button type="button" class="btn small" data-act="page-copy" data-url="${esc(p.url)}">Copy link</button>
+    <button type="button" class="btn small ghost" data-act="page-hide" data-id="${p.id}" data-v="${p.hidden ? '0' : '1'}">${p.hidden ? 'Unhide' : 'Hide'}</button></div></div>`;
+}
+
 function pageCard(p) {
+  if (p.kind === 'link') return linkCard(p);
   const hosted = p.kind === 'hosted';
   const title = hosted ? `<a class="pg-title" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>`
     : ON_PHONE ? `<span class="pg-title">${esc(p.title)}</span>`
@@ -4074,7 +4092,7 @@ function renderPages() {
   const hiddenN = pages.length - visible.length;
   $('#pagesCount').textContent = list.length === visible.length || !visible.length ? String(visible.length || '') : `${list.length} of ${visible.length}`;
   $('#pagesList').html = list.length ? list.map(pageCard).join('')
-    : `<div class="empty">${pages.length ? 'No page matches.' + (hiddenN && !showHidden ? ` ${hiddenN} hidden: tick Show hidden to see them.` : '') : 'No pages yet. When a chat makes a web page for you, or saves an .html file, it shows up here.'}</div>`;
+    : `<div class="empty">${pages.length ? 'No page matches.' + (hiddenN && !showHidden ? ` ${hiddenN} hidden: tick Show hidden to see them.` : '') : 'No pages yet. When a chat makes a web page for you, saves an .html file or gives you a web address, it shows up here.'}</div>`;
 }
 
 // ---- search every chat ------------------------------------------------------------------
@@ -4108,10 +4126,11 @@ async function runSearch() {
   const words = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))];
   const n = r.results.length;
   // Pages whose name, description or file has every word, above the chats.
-  const pm = (pages || []).filter((p) => !p.hidden && words.every((w) => [p.title, p.description, p.file, p.chat].join(' ').toLowerCase().includes(w))).slice(0, 5);
+  const pm = (pages || []).filter((p) => !p.hidden && words.every((w) => [p.title, p.description, p.file, p.url, p.chat].join(' ').toLowerCase().includes(w))).slice(0, 5);
   const pageItem = (p) => {
-    const inner = `<span class="nt"><b>${markWords(p.title, words)}</b><span class="tag">${p.kind === 'hosted' ? (p.doc ? 'Doc' : 'Hosted') : 'On this PC'}</span></span>
+    const inner = `<span class="nt"><b>${markWords(p.title, words)}</b><span class="tag">${p.kind === 'hosted' ? (p.doc ? 'Doc' : 'Hosted') : p.kind === 'link' ? 'Link' : 'On this PC'}</span></span>
       <span class="ns">${p.description ? markWords(p.description, words) : esc(p.file ? home(p.file) : p.url)}</span>`;
+    if (p.kind === 'link') return `<button type="button" class="hs-item" data-act="page-web" data-url="${esc(p.url)}" title="${esc(p.url)}">${inner}</button>`;
     if (p.kind === 'hosted') return `<a class="hs-item" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="Open the page">${inner}</a>`;
     return ON_PHONE ? `<div class="hs-item">${inner}</div>` : `<button type="button" class="hs-item" data-act="page-open" data-id="${p.id}" title="Open in your browser">${inner}</button>`;
   };
@@ -4700,6 +4719,7 @@ document.addEventListener('click', async (e) => {
     case 'page-chat': await openChat(b.dataset.sid); break;
     case 'page-open': await act('/api/paths/page', { id: b.dataset.id, how: 'open' }, 'Opening in your browser…'); break;
     case 'page-folder': await act('/api/paths/page', { id: b.dataset.id, how: 'folder' }); break;
+    case 'page-web': await openWeb(b.dataset.url); break;
     case 'page-copy': copyPlain(b.dataset.url, 'Link copied'); break;
     case 'page-hide': {
       const hide = b.dataset.v === '1';

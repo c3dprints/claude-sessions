@@ -196,6 +196,8 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     const f1 = path.join(proj, S1 + '.jsonl');
     fs.writeFileSync(f1,
       U('make a stats page for the printer farm', 1) +
+      A([{ type: 'text', text: 'The site runs at **http://127.0.0.1:5173/**. Docs: [Vite guide](https://vite.dev/guide/). Not https://example.com/x nor https://claude.ai/artifact/AbC123xyz.' }], 1) +
+      A([{ type: 'text', text: 'Still at http://127.0.0.1:5173/.' }], 2) +
       A([{ type: 'text', text: 'Here is the plan for the Printer Farm stats.' }], 2) +
       A([{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: pageFile, content: '<html>' } }], 3) +
       A([{ type: 'tool_use', id: 'w2', name: 'Write', input: { file_path: path.join(tplDir, 'template.html'), content: 'x' } }], 3) +
@@ -208,6 +210,10 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       U([{ type: 'tool_result', tool_use_id: 'p3', is_error: true, content: 'refused: https://claude.ai/artifact/Bad999' }], 9) +
       A([{ type: 'tool_use', id: 't1', name: 'Artifact', input: { type_url: 'https://claude.ai/artifact/TypeDocs1', title: 'Chopstick Box' } }], 10) +
       U([{ type: 'tool_result', tool_use_id: 't1', content: 'Made from https://claude.ai/artifact/TypeDocs1: your new Artifact https://claude.ai/artifact/NewDoc55' }], 10) +
+      A([{ type: 'tool_use', id: 'm1', name: 'mcp__claude-artifacts__publish_files', input: { title: 'Mount Brief', files: [{ as: 'index.html', path: scratch }] } }], 10) +
+      U([{ type: 'tool_result', tool_use_id: 'm1', content: [{ type: 'text', text: '{"title":"Mount Brief","url":"https://claude.ai/artifact/Mcp11"}' }, { type: 'text', text: 'note' }] }], 10) +
+      A([{ type: 'tool_use', id: 'm2', name: 'mcp__claude-artifacts__edit_version', input: { slug: 'x', edits: [] } }], 10) +
+      U([{ type: 'tool_result', tool_use_id: 'm2', content: [{ type: 'text', text: '{"title":"Mount Brief 2","url":"https://claude.ai/artifact/Mcp11"}' }, { type: 'text', text: 'note' }] }], 10) +
       A([{ type: 'tool_use', id: 'l1', name: 'Artifact', input: { action: 'list' } }], 11) +
       U([{ type: 'tool_result', tool_use_id: 'l1', content: '2 published artifacts' }], 11, { toolUseResult: { artifacts: [
         { title: 'Farm Stats Live', url: 'https://claude.ai/artifact/AbC123xyz', updatedAt: ts(20), listedKind: 'web page, not a Doc' },
@@ -231,9 +237,16 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     assert.strictEqual(byUrl('NewDoc55').title, 'Chopstick Box');
     const box = byUrl('Doc777');
     assert.ok(box.doc && box.title === 'Box Guide' && box.sessionId === null, 'pages only a list named are kept too');
+    const mcp = byUrl('Mcp11');
+    assert.ok(mcp && mcp.kind === 'hosted' && mcp.versions === 2 && mcp.title === 'Mount Brief 2', 'pages from the claude-artifacts connector');
     const locals = pages.filter((p) => p.kind === 'local');
     assert.deepStrictEqual(locals.map((p) => [p.file, p.title]), [[pageFile, 'Shop & Stats']], 'not the published scratch file, not a skill template');
-    assert.strictEqual(pages.length, 4);
+    const links = pages.filter((p) => p.kind === 'link');
+    assert.deepStrictEqual(links.map((p) => p.url).sort(), ['http://127.0.0.1:5173/', 'https://vite.dev/guide/'], 'addresses Claude gave, not dummy or hosted ones');
+    const dev = links.find((p) => p.url.includes('5173'));
+    assert.ok(dev.versions === 2 && dev.sessionId === S1 && dev.description === 'Still at http://127.0.0.1:5173/.' && dev.at === Date.parse(ts(2)), 'one entry, the newest mention');
+    assert.strictEqual(links.find((p) => p.url.includes('vite')).title, 'Vite guide', 'the link text names it');
+    assert.strictEqual(pages.length, 7);
 
     const r = ix.search('printer   FARM');
     assert.strictEqual(r.length, 1);
@@ -264,7 +277,7 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
     await ix.refresh(0);
     assert.strictEqual(ix.search('penguin').length, 1);
     assert.strictEqual(ix.search('printer farm')[0].count, 2, 'old lines are not read twice');
-    assert.strictEqual(ix.pages().length, 4);
+    assert.strictEqual(ix.pages().length, 7);
     // A chat that is deleted leaves the index.
     fs.unlinkSync(f1);
     await ix.refresh(0);
