@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.48 (2026-12-19)
+
+- In the Portals app 1.4.10 and later, **every link you tap in a chat opens in Chrome**, including your PC's own pages, and Portals stays on the chat. Older Portals versions keep the 1.5.46 behaviour.
+
 ## 1.5.47 (2026-12-19)
 
 - **`/handoff <task>`** hands work to the chat that handles it. When one chat finds work for another app (for example a Portals change while working on Claude Sessions), type `/handoff` (or `/handoff pocketz: open every link in Chrome`). The chat finds the chat that works on that app, links to it and sends it the task as a full prompt, and the answer comes back the same way. If it is not sure which chat, it shows the best three and asks.

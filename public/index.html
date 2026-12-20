@@ -1474,11 +1474,13 @@ async function openPath(p, cwd) {
 }
 
 // Web links open in the default browser, whichever browser shows this app. On a phone a
-// localhost address means the PC, so it points at the PC's address. The Pocketz (Portals)
-// app blocks new windows but sends a page that leaves the tailnet to Chrome, so there the
-// page itself goes to the link: outside sites open in Chrome, the PC's own pages open in
-// Portals (Back returns here).
-const POCKETZ = /PocketzApp\//.test(navigator.userAgent);
+// localhost address means the PC, so it points at the PC's address. In the Pocketz (Portals)
+// app 1.4.10 and later, pocketz://open hands any link to Chrome. Older ones ignore that, but
+// send a page leaving the tailnet to Chrome, so there the page itself goes to the link
+// (the PC's own pages then open in Portals, and Back returns here).
+const POCKETZ_V = (navigator.userAgent.match(/PocketzApp\/(\d+)\.(\d+)(?:\.(\d+))?/) || []).slice(1).map((n) => Number(n || 0));
+const POCKETZ = POCKETZ_V.length > 0;
+const POCKETZ_OPEN = POCKETZ && POCKETZ_V[0] * 1e6 + POCKETZ_V[1] * 1e3 + POCKETZ_V[2] >= 1004010;
 async function openWeb(url) {
   if (!/^https?:\/\//i.test(url)) return;
   if (ON_PHONE) {
@@ -1486,7 +1488,8 @@ async function openWeb(url) {
       const u = new URL(url);
       if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) { u.hostname = location.hostname; url = u.href; }
     } catch { return; }
-    if (POCKETZ) location.href = url;
+    if (POCKETZ_OPEN) location.href = 'pocketz://open?url=' + encodeURIComponent(url);
+    else if (POCKETZ) location.href = url;
     else window.open(url, '_blank', 'noopener');
     return;
   }
