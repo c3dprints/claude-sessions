@@ -2,6 +2,14 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.46 (2026-12-19)
+
+Fixes for using a chat on a phone (in Chrome or the Portals app):
+
+- **Message box under the chat.** Type in it and press Send (or the keyboard's send key) to message Claude. Typing straight into the terminal doubled letters with phone keyboards; tapping the terminal no longer opens the keyboard. Send with the box empty presses Enter (for picking an option). Long or multi-line messages arrive as one paste.
+- **The chat stops jumping when the keyboard opens or closes.** The terminal keeps its size and slides up so the prompt stays in view, instead of resizing the session each time (every resize made Claude Code redraw and repeat its text). Turning the phone still resizes it.
+- **Web links open when you tap them.** In the Portals app, outside sites open in Chrome and your PC's own pages open inside Portals (Back returns to the chat). A `localhost` link points at the PC.
+
 ## 1.5.45 (2026-12-13)
 
 - **Link two chats** so they can message each other: right-click a chat, pick **🔗 Link to chat…**, type a few letters of the other chat's name and click it. Or type `/link <chat name>` in a chat. Linked chats share a group (named after both), so either one can ask the other something with send_message. A closed or sleeping chat is reopened, and a chat already in a group brings the other into it. To unlink, right-click and take it out of the group.

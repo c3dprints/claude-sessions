@@ -545,7 +545,7 @@
   .term-bar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
   .term-bar .tt { font-weight: 600; font-size: 14.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .term-bar .tm { color: var(--muted); font-size: 12.5px; }
-  #termStack { flex: 1; position: relative; min-height: 0; }
+  #termStack { flex: 1; position: relative; min-height: 0; overflow: hidden; }
   .term-pane { position: absolute; inset: 0; padding: 8px 4px 4px 12px; visibility: hidden; pointer-events: none; }
   .term-pane.on { visibility: visible; pointer-events: auto; }
   .term-pane.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
@@ -662,6 +662,10 @@
   .keybar { display: none; gap: 6px; padding: 6px 8px; overflow-x: auto; background: var(--surface); border-top: 1px solid var(--border); }
   .keybar button { flex: none; min-width: 44px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: 13px ui-monospace, Consolas, monospace; touch-action: manipulation; }
   @media (pointer: coarse) { .keybar { display: flex; } }
+  .compose { display: none; gap: 6px; padding: 6px 8px 0; background: var(--surface); border-top: 1px solid var(--border); align-items: flex-end; }
+  @media (pointer: coarse) { .compose { display: flex; } .compose + .keybar { border-top: 0; } }
+  .compose textarea { flex: 1; min-height: 38px; max-height: 120px; resize: none; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); font: 15px/1.35 system-ui, sans-serif; }
+  .compose button { height: 38px; padding: 0 14px; border-radius: 10px; flex: none; }
   .keybar .kb-img { color: var(--accent); border-color: var(--accent); font-family: inherit; font-weight: 600; }
   .img-up { display: inline-flex; align-items: center; gap: 6px; }
   @media (max-width: 1000px) {
@@ -844,6 +848,10 @@
       </div>
       <div class="host-warn" id="hostWarn" hidden></div>
       <div id="termStack"></div>
+      <div class="compose" id="compose">
+        <textarea id="phoneMsg" rows="1" enterkeyhint="send" autocapitalize="sentences" spellcheck="true" placeholder="Message Claude…"></textarea>
+        <button type="button" class="btn primary" id="phoneSend" title="Sends the message. Empty, it presses Enter.">Send</button>
+      </div>
       <div class="keybar" id="keybar" aria-label="Keys">
         <button type="button" class="kb-img" data-act="img-pick" title="Upload images">＋ Image</button>
         <button type="button" data-key="esc">Esc</button>
@@ -1465,15 +1473,28 @@ async function openPath(p, cwd) {
   } catch (e) { toast(e.message, true); }
 }
 
-// Web links open in the default browser, whichever browser shows this app (PC only).
+// Web links open in the default browser, whichever browser shows this app. On a phone a
+// localhost address means the PC, so it points at the PC's address. The Pocketz (Portals)
+// app blocks new windows but sends a page that leaves the tailnet to Chrome, so there the
+// page itself goes to the link: outside sites open in Chrome, the PC's own pages open in
+// Portals (Back returns here).
+const POCKETZ = /PocketzApp\//.test(navigator.userAgent);
 async function openWeb(url) {
   if (!/^https?:\/\//i.test(url)) return;
-  if (ON_PHONE) { window.open(url, '_blank', 'noopener'); return; }
+  if (ON_PHONE) {
+    try {
+      const u = new URL(url);
+      if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) { u.hostname = location.hostname; url = u.href; }
+    } catch { return; }
+    if (POCKETZ) location.href = url;
+    else window.open(url, '_blank', 'noopener');
+    return;
+  }
   try { await api('/api/paths/url', { url }); } catch (e) { toast(e.message, true); }
 }
 document.addEventListener('click', (e) => {
   const a = e.target.closest && e.target.closest('a[target="_blank"][href]');
-  if (!a || ON_PHONE || !/^https?:$/.test(a.protocol)) return;
+  if (!a || (ON_PHONE && !POCKETZ) || !/^https?:$/.test(a.protocol)) return;
   e.preventDefault();
   openWeb(a.href);
 });
@@ -1485,6 +1506,23 @@ function webLinks(text) {
     while (u.endsWith(')') && u.split(')').length > u.split('(').length) u = u.slice(0, -1).replace(/[.,;:!?*]+$/, '');
     return { start: m.index, len: u.length, web: true };
   });
+}
+
+function webLinkAt(term, row, col) {
+  const buf = term.buffer.active;
+  let top = buf.viewportY + row;
+  while (top > 0 && buf.getLine(top) && buf.getLine(top).isWrapped) top--;
+  let text = '';
+  let at = -1;
+  for (let r = top; r < buf.length; r++) {
+    const l = buf.getLine(r);
+    if (!l || (r > top && !l.isWrapped)) break;
+    if (r === buf.viewportY + row) at = text.length + col;
+    const next = buf.getLine(r + 1);
+    text += l.translateToString(!(next && next.isWrapped));
+  }
+  const hit = webLinks(text).find((w) => at >= w.start && at < w.start + w.len);
+  return hit ? text.substr(hit.start, hit.len) : null;
 }
 
 // Paths Claude prints become links that open their folder. The server says which text
@@ -1552,6 +1590,10 @@ function getTerm(id) {
   term.loadAddon(fit);
   term.open(el);
   if (!ON_PHONE) term.registerLinkProvider(pathLinks(term, id));
+  // On a touch screen typing goes through the message box under the terminal: the phone
+  // keyboard typing straight into the terminal doubles letters (word suggestions), and
+  // tapping the terminal no longer pops the keyboard up over it.
+  if (isTouch() && term.textarea) term.textarea.setAttribute('inputmode', 'none');
   touchScroll(term, el, id);
   term.onData((d) => sendInput(id, d));
   term.attachCustomKeyEventHandler((e) => {
@@ -1611,9 +1653,11 @@ function touchScroll(term, el, id) {
     const r = (term.element.querySelector('.xterm-screen') || el).getBoundingClientRect();
     return { r, w: r.width / term.cols, h: r.height / term.rows };
   };
+  let tapX = 0, tapY = 0;
   el.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 1) { lastY = null; return; }
     lastY = e.touches[0].clientY; lastX = e.touches[0].clientX; acc = 0; moved = false;
+    tapX = lastX; tapY = lastY;
   }, { passive: true, capture: true });
   el.addEventListener('touchmove', (e) => {
     if (lastY === null || e.touches.length !== 1) return;
@@ -1637,7 +1681,17 @@ function touchScroll(term, el, id) {
       term.scrollLines(-steps);
     }
   }, { passive: false, capture: true });
-  el.addEventListener('touchend', (e) => { if (moved) e.stopPropagation(); lastY = null; }, { capture: true });
+  el.addEventListener('touchend', (e) => {
+    if (moved) e.stopPropagation();
+    else if (lastY !== null) {
+      const { r, w, h } = cell();
+      const col = Math.floor((tapX - r.left) / w);
+      const row = Math.floor((tapY - r.top) / h);
+      const url = col >= 0 && row >= 0 && row < term.rows ? webLinkAt(term, row, col) : null;
+      if (url) { e.preventDefault(); e.stopPropagation(); openWeb(url); }
+    }
+    lastY = null;
+  }, { capture: true });
 }
 
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -1796,9 +1850,27 @@ async function flushInput(id) {
 
 // Every terminal on screen (one, or the panes of a group) is fitted to its box,
 // and the session is told its new size once the box stops changing.
+// On a phone the keyboard coming and going would resize the session each time, and Claude
+// Code redraws everything at each new size, which repeats its text. So while the area
+// is the same width, the terminal keeps the tallest size it had: when the keyboard
+// shrinks the area, the pane sits at the bottom (the prompt stays in view) and its top
+// is out of sight until the keyboard goes.
+const kbHold = { w: 0, h: 0 };
+function isTouch() { return matchMedia('(pointer: coarse)').matches; }
+function holdHeight(t) {
+  const stack = $('#termStack');
+  if (!isTouch() || t.el.parentElement !== stack) return;
+  const w = stack.clientWidth, h = stack.clientHeight;
+  if (!w || !h) return;
+  if (w !== kbHold.w) { kbHold.w = w; kbHold.h = h; } else if (h > kbHold.h) kbHold.h = h;
+  const tall = kbHold.h - h > 60;
+  t.el.style.top = tall ? 'auto' : '';
+  t.el.style.height = tall ? kbHold.h + 'px' : '';
+}
 function fitTerm(id) {
   const t = terms.get(id);
   if (!t || !t.el.isConnected || !t.el.offsetWidth || getComputedStyle(t.el).visibility === 'hidden') return;
+  holdHeight(t);
   try { t.fit.fit(); } catch { return; }
   const key = `${t.term.cols}x${t.term.rows}`;
   if (key === t.sent) return;
@@ -2818,6 +2890,35 @@ if (ON_PHONE) $('#remoteSec').hidden = true;
 if (ON_PHONE && window.isSecureContext && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 $('#setDlg').addEventListener('close', () => clearTimeout(remoteTimer));
 $('#optRemote').addEventListener('change', (e) => remoteCall('/api/remote', { enabled: e.target.checked }, e.target.checked ? 'Phone access is on' : 'Phone access is off'));
+
+// The phone's message box: the text goes in, then Enter on its own a moment later, so
+// Claude Code takes it as typed and sends it (a long text arrives as one paste).
+function phoneSend() {
+  const ta = $('#phoneMsg');
+  const id = current;
+  if (!id || !terms.has(id)) return;
+  const text = ta.value.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+  ta.value = '';
+  growMsg();
+  if (!text.trim()) { sendInput(id, '\r'); return; }
+  sendInput(id, text.includes('\n') || text.length > 200 ? `\x1b[200~${text}\x1b[201~` : text);
+  setTimeout(() => sendInput(id, '\r'), 250);
+}
+function growMsg() {
+  const ta = $('#phoneMsg');
+  ta.style.height = 'auto';
+  ta.style.height = Math.min(ta.scrollHeight + 2, 120) + 'px';
+}
+$('#phoneSend').addEventListener('pointerdown', (e) => e.preventDefault()); // keeps the keyboard up
+$('#phoneSend').addEventListener('click', phoneSend);
+$('#phoneMsg').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); phoneSend(); }
+});
+$('#phoneMsg').addEventListener('input', (e) => {
+  // Some phone keyboards send Enter as a typed line break instead of a key.
+  if (e.inputType === 'insertLineBreak') { phoneSend(); return; }
+  growMsg();
+});
 
 // Keys a phone keyboard does not have. Pressing one must not take focus from the terminal,
 // or the phone keyboard would close.
