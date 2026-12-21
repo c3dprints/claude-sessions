@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.51
+
+- An idle chat says when it finished: "Idle · 5:10 PM" in the sidebar and on its card (the day too when it was not today).
+
 ## 1.5.50
 
 - A picture viewer in the app, on the PC and the phone. A picture path a chat prints (a preview it rendered, a sketch, a photo) opens in it: click it on the PC, tap it on the phone. Zoom with the wheel, a pinch, + and −, or double-click / double-tap; Fit swaps fit-to-window and actual size; Esc or ✕ closes it.

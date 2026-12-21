@@ -1247,7 +1247,11 @@ function statusOf(s) {
   if (!s) return { cls: 'other', text: 'Starting…' };
   if (s.status === 'busy') return { cls: 'busy', text: 'Working' };
   if (s.status === 'waiting') return { cls: 'waiting', text: 'Needs you' };
-  if (s.status === 'idle') return { cls: 'idle', text: 'Idle' };
+  // When it finished: the chat's last write (Claude Code's own status time can be days old).
+  if (s.status === 'idle') {
+    const at = Math.max(s.statusSince || 0, s.lastActivity || 0);
+    return { cls: 'idle', text: at ? `Idle · ${clock(at)}` : 'Idle' };
+  }
   return { cls: 'other', text: s.status || 'Unknown' };
 }
 
