@@ -44,6 +44,9 @@ const MAX_BODY = 256 * 1024; // pastes into a terminal can be large
 const MAX_IMAGE = 15 * 1048576; // an image added to a prompt; it arrives as base64, a third bigger
 const IMAGE_DIR = path.join(DATA_DIR, 'images');
 const IMAGE_KEEP_MS = 30 * 86400000;
+// 3D models (.stl, .3mf) dropped on a chat for Claude to review; kept as long as images.
+const MODEL_DIR = path.join(DATA_DIR, 'models');
+const MAX_MODEL = 300 * 1048576;
 // Tests pass a fixed pid list instead of asking tasklist, switch off Windows
 // Terminal actions, and may replace the claude command with a harmless one.
 const FAKE_PIDS = process.env.CS_FAKE_PIDS !== undefined
@@ -80,12 +83,66 @@ function imageType(b) {
 
 // Images added to prompts are kept 30 days, long enough for the chat to look back at them.
 function pruneImages() {
+  for (const dir of [IMAGE_DIR, MODEL_DIR]) {
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        const p = path.join(dir, f);
+        try { if (Date.now() - fs.statSync(p).mtimeMs > IMAGE_KEEP_MS) fs.unlinkSync(p); } catch { /* in use */ }
+      }
+    } catch { /* none yet */ }
+  }
+}
+
+// What a dropped model file really is: 'stl' (binary or text) or '3mf' (a zip), else null.
+function modelType(file, size) {
+  const fd = fs.openSync(file, 'r');
   try {
-    for (const f of fs.readdirSync(IMAGE_DIR)) {
-      const p = path.join(IMAGE_DIR, f);
-      if (Date.now() - fs.statSync(p).mtimeMs > IMAGE_KEEP_MS) fs.unlinkSync(p);
-    }
-  } catch { /* no images yet */ }
+    const head = Buffer.alloc(Math.min(size, 1024));
+    fs.readSync(fd, head, 0, head.length, 0);
+    if (head.length >= 4 && head.readUInt32LE(0) === 0x04034b50) return '3mf';
+    if (head.length >= 84 && 84 + 50 * head.readUInt32LE(80) === size) return 'stl';
+    if (/^\s*solid\b/i.test(head.toString('latin1')) && /\bfacet\b|\bendsolid\b/i.test(head.toString('latin1'))) return 'stl';
+    return null;
+  } finally { fs.closeSync(fd); }
+}
+
+// A model file sent as the raw request body (it can be hundreds of MB, too big for JSON):
+// saved under its own name with a date in front, then its path is typed into the prompt.
+async function receiveModel(req, res, url) {
+  const fail2 = (code, error) => { if (!res.headersSent) send(res, code, { error }); };
+  let t;
+  try { t = termOf(url.searchParams.get('id')); } catch (e) { req.resume(); return fail2(e.code, e.message); }
+  if (t.exited) { req.resume(); return fail2(409, 'that session has ended'); }
+  const name = String(url.searchParams.get('name') || 'model').split(/[\\/]/).pop();
+  const ext = (name.match(/\.(stl|3mf)$/i) || [])[1];
+  if (!ext) { req.resume(); return fail2(400, 'only .stl and .3mf models can be added'); }
+  if (Number(req.headers['content-length']) > MAX_MODEL) { req.resume(); return fail2(413, `models up to ${MAX_MODEL / 1048576} MB`); }
+  const base = name.slice(0, -ext.length - 1).replace(/[^\w .()+-]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'model';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  fs.mkdirSync(MODEL_DIR, { recursive: true });
+  // The same name dropped twice in a second gets " (2)", so neither overwrites the other.
+  let file = path.join(MODEL_DIR, `${stamp}-${base}.${ext.toLowerCase()}`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(MODEL_DIR, `${stamp}-${base} (${n}).${ext.toLowerCase()}`);
+  let size = 0;
+  const ok = await new Promise((resolve) => {
+    const out = fs.createWriteStream(file);
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_MODEL) { req.unpipe(out); out.destroy(); req.resume(); resolve('big'); }
+    });
+    req.on('error', () => resolve(false));
+    out.on('error', () => resolve(false));
+    out.on('finish', () => resolve(true));
+    req.pipe(out);
+  });
+  const drop = () => { try { fs.unlinkSync(file); } catch { /* gone */ } };
+  if (ok === 'big') { drop(); return fail2(413, `models up to ${MAX_MODEL / 1048576} MB`); }
+  if (!ok) { drop(); return fail2(400, 'the model did not arrive whole'); }
+  const kind = size ? modelType(file, size) : null;
+  if (kind !== ext.toLowerCase()) { drop(); return fail2(400, `that is not a ${ext.toUpperCase()} model`); }
+  try { await pasteFiles(t, [file]); } catch (e) { return fail2(500, e.message); }
+  log(`model ${path.basename(file)} (${size} bytes) added to terminal ${t.id}`);
+  send(res, 200, { ok: true, path: file, size });
 }
 
 // A new chat started from a project joins it once Claude has given it a session id.
@@ -2272,6 +2329,7 @@ async function handle(req, res, isRemote = false) {
   if (req.method === 'GET' && url.pathname === '/api/term/stream') return openStream(req, res);
 
   if (req.method === 'GET' && url.pathname === '/api/image') return sendImage(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/term/model') return receiveModel(req, res, url);
 
   const route = routes[`${req.method} ${url.pathname}`];
   if (!route) return send(res, 404, { error: 'not found' });

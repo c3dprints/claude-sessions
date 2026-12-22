@@ -1586,6 +1586,31 @@ process.stdin.on('data', (d) => {
         assert.strictEqual(clip.status, 200, JSON.stringify(clip.json));
         assert.ok(fs.readFileSync(clip.json.paths[0]).equals(png));
         assert.strictEqual((await request(PORT, 'POST', '/api/term/clipboard-image', { body: { id: 'nope' }, headers: H })).status, 404);
+        // A 3D model goes up as raw bytes and keeps its name; the bytes must match the kind.
+        const raw = (q, buf, hdr = H) => new Promise((resolve, reject) => {
+          const rq = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: '/api/term/model?' + q, headers: { Host: `127.0.0.1:${PORT}`, 'Content-Type': 'application/octet-stream', ...hdr } }, (res) => {
+            let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(t) }));
+          });
+          rq.on('error', reject);
+          rq.end(buf);
+        });
+        const stl = Buffer.alloc(84 + 50 * 2);
+        stl.write('solid but really binary', 0);
+        stl.writeUInt32LE(2, 80);
+        const m = await raw(`id=${tid}&name=${encodeURIComponent('Ramp v2 (final).STL')}`, stl);
+        assert.strictEqual(m.status, 200, JSON.stringify(m.json));
+        assert.ok(m.json.path.startsWith(path.join(data, 'models')) && /\d-Ramp v2 \(final\)\.stl$/.test(m.json.path), m.json.path);
+        assert.ok(fs.readFileSync(m.json.path).equals(stl));
+        const ascii = await raw(`id=${tid}&name=part.stl`, Buffer.from('solid part\n facet normal 0 0 1\nendsolid part\n'));
+        assert.strictEqual(ascii.status, 200, 'a text STL');
+        const zip = await raw(`id=${tid}&name=plate.3mf`, Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.alloc(40)]));
+        assert.strictEqual(zip.status, 200, 'a 3MF is a zip');
+        assert.strictEqual((await raw(`id=${tid}&name=plate.3mf`, stl)).status, 400, 'the bytes are not a 3MF');
+        assert.strictEqual((await raw(`id=${tid}&name=evil.exe`, stl)).status, 400, 'only models');
+        assert.strictEqual((await raw(`id=nope&name=a.stl`, stl)).status, 404);
+        assert.strictEqual((await raw(`id=${tid}&name=a.stl`, stl, {})).status, 403, 'needs the app header');
+        assert.ok(fs.readFileSync(zip.json.path)[0] === 0x50, 'a refused file with the same name leaves the good one alone');
+        assert.strictEqual(fs.readdirSync(path.join(data, 'models')).length, 3);
       } finally {
         fs.rmSync(regFile, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H });
