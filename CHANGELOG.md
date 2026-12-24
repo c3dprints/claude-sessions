@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.53
+
+- Drop a PDF on a chat, or pick one with Upload image (on the PC or the phone), and it is saved on the PC and its path typed into the prompt, so Claude can read it. Say what to look for and send. PDFs up to 300 MB; the file is checked to be a real PDF and kept 30 days.
+
 ## 1.5.52
 
 - Drop .stl and .3mf models on a chat (or pick them with Upload image, on the PC or the phone) to have Claude review them. The file is saved on the PC under its own name and its path is typed into the prompt; add what you want checked and send. Models up to 300 MB, with a progress count while they upload, kept 30 days like images.

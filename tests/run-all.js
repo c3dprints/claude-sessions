@@ -1611,6 +1611,11 @@ process.stdin.on('data', (d) => {
         assert.strictEqual((await raw(`id=${tid}&name=a.stl`, stl, {})).status, 403, 'needs the app header');
         assert.ok(fs.readFileSync(zip.json.path)[0] === 0x50, 'a refused file with the same name leaves the good one alone');
         assert.strictEqual(fs.readdirSync(path.join(data, 'models')).length, 3);
+        const pdf = await raw(`id=${tid}&name=${encodeURIComponent('Bracket spec.PDF')}`, Buffer.from('%PDF-1.7\n%âãÏÓ\n1 0 obj\n<<>>\nendobj\n%%EOF\n', 'latin1'));
+        assert.strictEqual(pdf.status, 200, JSON.stringify(pdf.json));
+        assert.ok(pdf.json.path.startsWith(path.join(data, 'documents')) && /\d-Bracket spec\.pdf$/.test(pdf.json.path), pdf.json.path);
+        assert.strictEqual((await raw(`id=${tid}&name=fake.pdf`, stl)).status, 400, 'the bytes are not a PDF');
+        assert.strictEqual(fs.readdirSync(path.join(data, 'documents')).length, 1, 'a refused PDF is not kept');
       } finally {
         fs.rmSync(regFile, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H });

@@ -860,8 +860,8 @@
         <span id="tProj"></span>
         <span class="spacer"></span>
         <span id="tCtx"></span>
-        <button class="btn small img-up" data-act="img-pick" title="Pick images or 3D models (.stl, .3mf) to add to the prompt. You can also paste images, or drop images and models on the terminal."><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4-4 3 3 4-5 5 6M4 5h16v14H4zM9 9.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>Upload image</button>
-        <input type="file" id="imgFile" accept="image/*,.stl,.3mf" multiple hidden>
+        <button class="btn small img-up" data-act="img-pick" title="Pick images, PDFs or 3D models (.stl, .3mf) to add to the prompt. You can also paste images, or drop images, PDFs and models on the terminal."><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4-4 3 3 4-5 5 6M4 5h16v14H4zM9 9.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>Upload image</button>
+        <input type="file" id="imgFile" accept="image/*,.pdf,application/pdf,.stl,.3mf" multiple hidden>
         <span id="tEnd"></span>
       </div>
       <div class="host-warn" id="hostWarn" hidden></div>
@@ -1785,9 +1785,10 @@ function fileBase64(f) {
     r.readAsDataURL(f);
   });
 }
-// 3D models (.stl, .3mf) dropped or picked go up as they are, and their saved path is typed
+// 3D models (.stl, .3mf) and PDFs dropped or picked go up as they are, and their saved path is typed
 // into the prompt so Claude can look them over.
-const MODEL_RE = /\.(stl|3mf)$/i;
+const MODEL_RE = /\.(stl|3mf|pdf)$/i;
+const isPdf = (f) => /\.pdf$/i.test(f.name || '');
 function sendModel(id, f, onPct) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
@@ -1810,9 +1811,10 @@ async function uploadModels(id, files) {
   const failed = [];
   for (const [i, f] of files.entries()) {
     const of = files.length > 1 ? ` ${i + 1} of ${files.length}` : '';
+    const what = isPdf(f) ? 'PDF' : 'model';
     if (f.size > 300 * 1048576) { failed.push(`${f.name} (over 300 MB)`); continue; }
     try {
-      await sendModel(id, f, (p) => toast(`Sending model${of}… ${p}%`));
+      await sendModel(id, f, (p) => toast(`Sending ${what}${of}… ${p}%`));
       added++;
     } catch (e) {
       failed.push(`${f.name} (${e.message})`);
@@ -1820,7 +1822,10 @@ async function uploadModels(id, files) {
     }
   }
   if (failed.length) toast(`${added ? `${added} added. ` : ''}Not added: ${failed.join(', ')}`, true);
-  else toast(added > 1 ? `${added} models added to the prompt: say what to check` : 'Model added to the prompt: say what to check');
+  else {
+    const noun = files.every(isPdf) ? 'PDF' : files.some(isPdf) ? 'file' : 'model';
+    toast(added > 1 ? `${added} ${noun}s added to the prompt: say what to check` : `${noun === 'PDF' ? 'PDF' : noun[0].toUpperCase() + noun.slice(1)} added to the prompt: say what to check`);
+  }
   const t = terms.get(id);
   if (t) t.term.focus();
 }
@@ -1833,7 +1838,7 @@ async function uploadImages(id, files) {
     if (!files.length) return;
   }
   let imgs = files.filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|gif|webp|heic|heif|avif|bmp)$/i.test(f.name || ''));
-  if (!imgs.length) return toast('Pick image files (photos or screenshots) or 3D models (.stl, .3mf)', true);
+  if (!imgs.length) return toast('Pick image files (photos or screenshots), PDFs or 3D models (.stl, .3mf)', true);
   if (imgs.length > IMG_MAX_COUNT) { toast(`Adding the first ${IMG_MAX_COUNT} images`, true); imgs = imgs.slice(0, IMG_MAX_COUNT); }
   let added = 0;
   const failed = [];
