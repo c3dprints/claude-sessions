@@ -338,6 +338,29 @@
   .pg-thumb { flex: none; width: 72px; height: 72px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); padding: 0; overflow: hidden; cursor: zoom-in; }
   .pg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
+  /* PDF builder */
+  .pdf-drop { border: 1.5px dashed var(--border); border-radius: 12px; padding: 12px; min-height: 180px; }
+  .pdf-drop.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .pdf-empty[hidden] { display: none; }
+  .pdf-empty { display: grid; place-items: center; min-height: 150px; color: var(--muted); text-align: center; }
+  .pdf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .pdf-pg { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; cursor: grab; min-width: 0; }
+  .pdf-pg.dragging { opacity: .4; }
+  .pdf-pg.over { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .pdf-th { aspect-ratio: 1; display: grid; place-items: center; background: var(--surface-2); border-radius: 6px; overflow: hidden; }
+  .pdf-th img { max-width: 100%; max-height: 100%; transform: rotate(var(--rot)); transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .pdf-th.wait::after { content: '…'; color: var(--faint); font-size: 20px; }
+  .pdf-bad { color: var(--faint); font-size: 12px; }
+  .pdf-lb { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--muted); min-width: 0; }
+  .pdf-lb b { color: var(--text); font-size: 13px; }
+  .pdf-lb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pdf-acts { display: flex; gap: 4px; }
+  .pdf-acts button { flex: 1; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 6px; padding: 4px 0; font-size: 13px; cursor: pointer; }
+  .pdf-acts button:hover:not(:disabled) { border-color: var(--accent); }
+  .pdf-acts button:disabled { opacity: .35; cursor: default; }
+  .pdf-acts .del:hover { color: var(--closed); border-color: var(--closed) !important; }
+  .pdf-out { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0; margin: 12px 0 0; border-top: 1px solid var(--border); z-index: 1; }
+
   /* picture viewer */
   .iv { position: fixed; inset: 0; z-index: 48; display: flex; flex-direction: column; background: rgba(8,8,10,.94); color: #eee; }
   .iv[hidden] { display: none; }
@@ -748,6 +771,7 @@
     <button class="nav-item view" data-act="go" data-view="skills" id="navSkills" title="Skills"><span class="ico">✦</span><span class="nt">Skills</span><span class="num" id="skillsNum"></span></button>
     <button class="nav-item view" data-act="go" data-view="wiki" id="navWiki" title="Wiki"><span class="ico">❡</span><span class="nt">Wiki</span></button>
     <button class="nav-item view" data-act="go" data-view="pages" id="navPages" title="Pages: web pages your chats made"><span class="ico">◫</span><span class="nt">Pages</span><span class="num" id="pagesNum"></span></button>
+    <button class="nav-item view" data-act="go" data-view="pdf" id="navPdf" title="PDF builder: put PDFs together and take pages out"><span class="ico">❏</span><span class="nt">PDF builder</span></button>
     <div class="side-h"><button type="button" class="side-fold" data-act="side-fold" data-sec="projects" aria-expanded="true" title="Show or hide the projects"><span class="car">▾</span>Projects <span class="cnt" id="foldProjectsN"></span></button> <button class="btn ghost" data-act="proj-new" title="New project">+</button></div>
     <div id="sideProjects"></div>
     <div class="side-h"><button type="button" class="side-fold" data-act="side-fold" data-sec="groups" aria-expanded="true" title="Show or hide the groups"><span class="car">▾</span>Groups <span class="cnt" id="foldGroupsN"></span></button> <button class="btn ghost" data-act="group-new" title="New group: sessions side by side that can message each other">+</button></div>
@@ -849,6 +873,31 @@
           <label class="switch"><input type="checkbox" id="pageHidden"> Show hidden</label>
         </div>
         <div id="pagesList" class="pg-list"></div>
+      </div>
+    </section>
+
+    <section id="pdfView" class="view-pane" hidden>
+      <div class="wrap">
+        <h2>PDF builder <span class="count" id="pdfCount"></span></h2>
+        <p class="note">Put PDFs together and take out the pages you don't want. Add one or more PDFs, then drag pages (or use ◀ ▶) to put them in order, ⟳ to turn one and ✕ to take it out. Your original files are not changed: saving makes a new PDF.</p>
+        <div class="pg-tools">
+          <button class="btn primary" id="pdfAddBtn">Add PDFs</button>
+          <input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple hidden>
+          <input class="search" id="pdfDel" placeholder="Take out pages, like 2, 5-7" autocomplete="off" style="width:auto;min-width:200px">
+          <button class="btn small" id="pdfDelGo">Take out</button>
+          <button class="btn ghost small" id="pdfUndo">Undo</button>
+          <button class="btn ghost small" id="pdfClear">Start over</button>
+        </div>
+        <div id="pdfDrop" class="pdf-drop"><div id="pdfEmpty" class="pdf-empty">Drop PDFs here, or press Add PDFs</div><div id="pdfGrid" class="pdf-grid"></div></div>
+        <div class="pdf-out pg-tools">
+          <input class="search" id="pdfName" placeholder="Name for the new PDF" autocomplete="off" style="width:auto;min-width:220px">
+          <button class="btn primary" id="pdfSave" title="Saves it in Documents\PDF builder on the PC">Save on PC</button>
+          <button class="btn" id="pdfDown">Download</button>
+          <button class="btn ghost small" id="pdfFolder" hidden>Show in folder</button>
+          <span style="flex:1"></span>
+          <select class="search" id="pdfChat" style="width:auto;max-width:260px" title="The chat to add the new PDF to"></select>
+          <button class="btn" id="pdfChatGo" title="Adds the new PDF to that chat's prompt for Claude to read">Add to chat</button>
+        </div>
       </div>
     </section>
 
@@ -1903,6 +1952,320 @@ document.addEventListener('change', (e) => {
   if (imgFor && files.length) uploadImages(imgFor, files);
 });
 
+// ---- PDF builder --------------------------------------------------------------------
+// Put PDFs together and take pages out, all in the browser (works from the phone too).
+// pdf.js draws the page pictures, pdf-lib writes the new PDF; both load the first time the
+// builder is used. The original files are never changed.
+const pdfb = { files: [], pages: [], undo: [], thumbs: new Map(), busy: new Set(), seq: 0, drag: null, js: null, saved: null };
+let pdfObs = null;
+const pdfFile = (id) => pdfb.files.find((f) => f.id === id);
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error('the PDF tools did not load'));
+    document.head.appendChild(s);
+  });
+}
+async function pdfLibs() {
+  if (!pdfb.js) {
+    const m = await import('/vendor/pdf/pdf.min.mjs');
+    m.GlobalWorkerOptions.workerSrc = '/vendor/pdf/pdf.worker.min.mjs';
+    pdfb.js = m;
+  }
+  if (!window.PDFLib) await loadScript('/vendor/pdf/pdf-lib.min.js');
+  return { pdfjs: pdfb.js, PDFLib: window.PDFLib };
+}
+function pdfSnap() {
+  pdfb.undo.push(pdfb.pages.map((p) => ({ ...p })));
+  if (pdfb.undo.length > 100) pdfb.undo.shift();
+}
+async function pdfAdd(list) {
+  const files = [...list].filter((f) => /\.pdf$/i.test(f.name || '') || f.type === 'application/pdf');
+  if (!files.length) return toast('Pick PDF files', true);
+  let libs;
+  try { libs = await pdfLibs(); } catch (e) { return toast(e.message, true); }
+  pdfSnap();
+  let added = 0;
+  for (const f of files) {
+    toast(`Reading ${f.name}…`);
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      // pdf.js takes over the buffer it is given, so it gets a copy.
+      const doc = await libs.pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
+      const id = ++pdfb.seq;
+      pdfb.files.push({ id, name: f.name, bytes, doc });
+      for (let i = 0; i < doc.numPages; i++) pdfb.pages.push({ key: `${id}:${i}`, f: id, i, rot: 0 });
+      added++;
+    } catch (e) {
+      toast(`${f.name}: ${e && e.name === 'PasswordException' ? 'it needs a password, so it cannot be used' : 'that PDF could not be read'}`, true);
+    }
+  }
+  if (!added) pdfb.undo.pop();
+  if (!$('#pdfName').value.trim() && pdfb.files.length) {
+    const first = pdfb.files[0].name.replace(/\.pdf$/i, '');
+    $('#pdfName').value = pdfb.files.length > 1 ? `${first} combined` : `${first} edited`;
+  }
+  if (added) toast(`${pdfb.pages.length} page${pdfb.pages.length === 1 ? '' : 's'} ready`);
+  renderPdf();
+}
+async function pdfThumb(key) {
+  if (pdfb.thumbs.has(key) || pdfb.busy.has(key)) return;
+  const [fid, i] = key.split(':').map(Number);
+  const f = pdfFile(fid);
+  if (!f) return;
+  pdfb.busy.add(key);
+  try {
+    const page = await f.doc.getPage(i + 1);
+    const v1 = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: Math.min(2, 320 / Math.max(v1.width, v1.height)) });
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(vp.width);
+    c.height = Math.ceil(vp.height);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    pdfb.thumbs.set(key, c.toDataURL('image/jpeg', 0.82));
+  } catch {
+    pdfb.thumbs.set(key, '');
+  } finally { pdfb.busy.delete(key); }
+  const url = pdfb.thumbs.get(key);
+  document.querySelectorAll(`#pdfGrid .pdf-th[data-key="${key}"]`).forEach((el) => {
+    el.classList.remove('wait');
+    el.innerHTML = url ? `<img src="${url}" alt="">` : '<span class="pdf-bad">no preview</span>';
+  });
+}
+function pdfChats() {
+  const sel = $('#pdfChat');
+  const open = S ? S.terminals.list.filter((t) => !t.exited) : [];
+  const was = sel.value || current || '';
+  sel.innerHTML = open.length
+    ? open.map((t) => {
+      const s = S.live.find((x) => x.appId === t.id) || lastKnown.get(t.id);
+      return `<option value="${esc(t.id)}">${esc(s ? label(s) : 'New session')}</option>`;
+    }).join('')
+    : '<option value="">No open chats</option>';
+  if (open.some((t) => t.id === was)) sel.value = was;
+}
+function renderPdf() {
+  const n = pdfb.pages.length;
+  $('#pdfCount').textContent = n ? `${n} page${n === 1 ? '' : 's'}${pdfb.files.length > 1 ? ` from ${pdfb.files.length} PDFs` : ''}` : '';
+  $('#pdfEmpty').hidden = !!n;
+  for (const id of ['pdfSave', 'pdfDown', 'pdfChatGo', 'pdfDelGo']) $('#' + id).disabled = !n;
+  $('#pdfUndo').disabled = !pdfb.undo.length;
+  $('#pdfClear').disabled = !pdfb.files.length;
+  $('#pdfFolder').hidden = ON_PHONE || !pdfb.saved;
+  pdfChats();
+  $('#pdfChatGo').disabled = !n || !$('#pdfChat').value;
+  const multi = pdfb.files.length > 1;
+  if (pdfObs) pdfObs.disconnect();
+  $('#pdfGrid').innerHTML = pdfb.pages.map((p, k) => {
+    const f = pdfFile(p.f);
+    const url = pdfb.thumbs.get(p.key);
+    const pic = url === undefined ? '' : url ? `<img src="${url}" alt="">` : '<span class="pdf-bad">no preview</span>';
+    const from = `${multi ? `${f.name.replace(/\.pdf$/i, '')} · ` : ''}page ${p.i + 1}`;
+    return `<div class="pdf-pg" draggable="true" data-k="${k}" title="${esc(f.name)}, page ${p.i + 1}. Drag to move it.">
+      <div class="pdf-th${url === undefined ? ' wait' : ''}" data-key="${p.key}" style="--rot:${p.rot}deg">${pic}</div>
+      <div class="pdf-lb"><b>${k + 1}</b><span>${esc(from)}</span></div>
+      <div class="pdf-acts">
+        <button data-pa="left" title="Move earlier"${k === 0 ? ' disabled' : ''}>◀</button>
+        <button data-pa="rot" title="Turn a quarter to the right">⟳</button>
+        <button data-pa="right" title="Move later"${k === n - 1 ? ' disabled' : ''}>▶</button>
+        <button data-pa="del" class="del" title="Take this page out">✕</button>
+      </div></div>`;
+  }).join('');
+  pdfObs = pdfObs || new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { pdfObs.unobserve(e.target); pdfThumb(e.target.dataset.key); }
+  }, { rootMargin: '400px' });
+  document.querySelectorAll('#pdfGrid .pdf-th.wait').forEach((el) => pdfObs.observe(el));
+}
+// "2, 5-7" as page positions (1 = the first page shown), or null if it does not read.
+function pdfRanges(text, max) {
+  const out = new Set();
+  for (const part of text.split(/[,;\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:\s*[-–]\s*(\d+))?$/.exec(part);
+    if (!m) return null;
+    let a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+    if (a > b) [a, b] = [b, a];
+    if (a < 1 || b > max) return null;
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return out.size ? out : null;
+}
+async function pdfBuild() {
+  const { PDFLib } = await pdfLibs();
+  const out = await PDFLib.PDFDocument.create();
+  // Pages from one file are copied in one go, so fonts and pictures they share are written once.
+  const bySrc = new Map();
+  for (const p of pdfb.pages) { if (!bySrc.has(p.f)) bySrc.set(p.f, []); bySrc.get(p.f).push(p); }
+  const copied = new Map();
+  for (const [fid, ps] of bySrc) {
+    const f = pdfFile(fid);
+    let src;
+    try { src = await PDFLib.PDFDocument.load(f.bytes, { updateMetadata: false }); } catch (e) {
+      throw new Error(/encrypt/i.test(String(e && e.message)) ? `${f.name} is locked against changes` : `${f.name} could not be read`);
+    }
+    const pgs = await out.copyPages(src, ps.map((p) => p.i));
+    ps.forEach((p, j) => copied.set(p, pgs[j]));
+  }
+  for (const p of pdfb.pages) {
+    const pg = copied.get(p);
+    if (p.rot) pg.setRotation(PDFLib.degrees((pg.getRotation().angle + p.rot) % 360));
+    out.addPage(pg);
+  }
+  return out.save();
+}
+function pdfOutName() {
+  const n = $('#pdfName').value.trim().replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|]+/g, '_');
+  return (n || 'Combined') + '.pdf';
+}
+function postRaw(url, body, onPct) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', url);
+    x.setRequestHeader('X-Claude-Sessions', '1');
+    x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => { if (e.lengthComputable && onPct) onPct(Math.floor((e.loaded / e.total) * 100)); };
+    x.onload = () => {
+      let j = null;
+      try { j = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status === 200) resolve(j);
+      else reject(new Error((j && j.error) || `failed (${x.status})`));
+    };
+    x.onerror = () => reject(new Error('the connection dropped'));
+    x.send(body);
+  });
+}
+let pdfWorking = false;
+async function pdfOut(kind) {
+  if (!pdfb.pages.length || pdfWorking) return;
+  pdfWorking = true;
+  try {
+    toast('Making the PDF…');
+    const bytes = await pdfBuild();
+    const name = pdfOutName();
+    const blob = new Blob([bytes], { type: 'application/pdf' });
+    if (kind === 'down') {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      toast(`Downloaded ${name}`);
+    } else if (kind === 'save') {
+      const j = await postRaw(`/api/pdf/save?name=${encodeURIComponent(name)}`, blob, (p) => toast(`Saving… ${p}%`));
+      pdfb.saved = j.path;
+      toast(`Saved ${j.path}`);
+    } else if (kind === 'chat') {
+      const id = $('#pdfChat').value;
+      if (!id || !terms.has(id) && !(S && S.terminals.list.some((t) => t.id === id))) return toast('Open a chat first', true);
+      await sendModel(id, new File([blob], name, { type: 'application/pdf' }), (p) => toast(`Sending PDF… ${p}%`));
+      toast('PDF added to the prompt: say what to look for');
+      show(id);
+    }
+  } catch (e) {
+    toast(e.message || String(e), true);
+  } finally {
+    pdfWorking = false;
+    renderPdf();
+  }
+}
+function pdfReset() {
+  for (const f of pdfb.files) { try { f.doc.destroy(); } catch { /* gone */ } }
+  Object.assign(pdfb, { files: [], pages: [], undo: [], thumbs: new Map(), busy: new Set(), saved: null });
+  $('#pdfName').value = '';
+  $('#pdfDel').value = '';
+  renderPdf();
+}
+$('#pdfAddBtn').addEventListener('click', () => $('#pdfFile').click());
+$('#pdfFile').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (files.length) pdfAdd(files);
+});
+$('#pdfSave').addEventListener('click', () => pdfOut('save'));
+$('#pdfDown').addEventListener('click', () => pdfOut('down'));
+$('#pdfChatGo').addEventListener('click', () => pdfOut('chat'));
+$('#pdfFolder').addEventListener('click', () => { if (pdfb.saved) openPath(pdfb.saved); });
+$('#pdfUndo').addEventListener('click', () => { if (pdfb.undo.length) { pdfb.pages = pdfb.undo.pop(); renderPdf(); } });
+$('#pdfClear').addEventListener('click', pdfReset);
+function pdfDelRanges() {
+  const set = pdfRanges($('#pdfDel').value, pdfb.pages.length);
+  if (!set) return toast(`Type page numbers from 1 to ${pdfb.pages.length}, like 2, 5-7`, true);
+  if (set.size === pdfb.pages.length) return toast('That would take out every page', true);
+  pdfSnap();
+  pdfb.pages = pdfb.pages.filter((_, k) => !set.has(k));
+  $('#pdfDel').value = '';
+  toast(`Took out ${set.size} page${set.size === 1 ? '' : 's'}`);
+  renderPdf();
+}
+$('#pdfDelGo').addEventListener('click', pdfDelRanges);
+$('#pdfDel').addEventListener('keydown', (e) => { if (e.key === 'Enter') pdfDelRanges(); });
+$('#pdfGrid').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pa]');
+  if (!b) return;
+  const k = Number(b.closest('.pdf-pg').dataset.k);
+  const P = pdfb.pages;
+  pdfSnap();
+  if (b.dataset.pa === 'del') P.splice(k, 1);
+  else if (b.dataset.pa === 'rot') P[k] = { ...P[k], rot: (P[k].rot + 90) % 360 };
+  else {
+    const j = b.dataset.pa === 'left' ? k - 1 : k + 1;
+    if (j < 0 || j >= P.length) { pdfb.undo.pop(); return; }
+    [P[k], P[j]] = [P[j], P[k]];
+  }
+  renderPdf();
+});
+// Pages are dragged to a new place; PDFs dropped from outside are added.
+$('#pdfGrid').addEventListener('dragstart', (e) => {
+  const el = e.target.closest('.pdf-pg');
+  if (!el) return;
+  pdfb.drag = Number(el.dataset.k);
+  e.dataTransfer.setData('text/plain', 'pdf-page');
+  e.dataTransfer.effectAllowed = 'move';
+  el.classList.add('dragging');
+});
+$('#pdfGrid').addEventListener('dragend', () => {
+  pdfb.drag = null;
+  document.querySelectorAll('#pdfGrid .dragging, #pdfGrid .over').forEach((x) => x.classList.remove('dragging', 'over'));
+});
+$('#pdfDrop').addEventListener('dragover', (e) => {
+  if (pdfb.drag !== null) {
+    const el = e.target.closest('.pdf-pg');
+    if (!el) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('#pdfGrid .over').forEach((x) => { if (x !== el) x.classList.remove('over'); });
+    el.classList.add('over');
+  } else if ([...e.dataTransfer.types].includes('Files')) {
+    e.preventDefault();
+    $('#pdfDrop').classList.add('drop');
+  }
+});
+$('#pdfDrop').addEventListener('dragleave', (e) => { if (!$('#pdfDrop').contains(e.relatedTarget)) $('#pdfDrop').classList.remove('drop'); });
+$('#pdfDrop').addEventListener('drop', (e) => {
+  $('#pdfDrop').classList.remove('drop');
+  if (pdfb.drag !== null) {
+    const el = e.target.closest('.pdf-pg');
+    e.preventDefault();
+    if (!el) return;
+    const to = Number(el.dataset.k), from = pdfb.drag;
+    pdfb.drag = null;
+    if (to === from) return renderPdf();
+    pdfSnap();
+    const [p] = pdfb.pages.splice(from, 1);
+    pdfb.pages.splice(to, 0, p);
+    renderPdf();
+  } else if (e.dataTransfer.files.length) {
+    e.preventDefault();
+    pdfAdd(e.dataTransfer.files);
+  }
+});
+
 // ---- quick keys ---------------------------------------------------------------
 // The combination a key press makes, like "ctrl+shift+s" (by key position, so Shift+1 is still 1).
 function comboOf(e) {
@@ -2017,6 +2380,7 @@ function paneVisibility() {
   $('#skillsView').hidden = view !== 'skills';
   $('#wikiView').hidden = view !== 'wiki';
   $('#pagesView').hidden = view !== 'pages';
+  $('#pdfView').hidden = view !== 'pdf';
   $('#termView').hidden = view !== 'term';
   $('#groupView').hidden = view !== 'group';
   $('#splitView').hidden = view !== 'split';
@@ -2051,6 +2415,9 @@ function go(v, arg) {
   } else if (v === 'pages') {
     setHash('pages');
     loadPages();
+  } else if (v === 'pdf') {
+    setHash('pdf');
+    renderPdf();
   } else if (v === 'skills') {
     if (arg) skillSel = arg;
     setHash('skills' + (skillSel ? '/' + skillSel : ''));
@@ -2342,6 +2709,7 @@ function renderSide() {
   $('#navSkills').classList.toggle('active', view === 'skills');
   $('#navWiki').classList.toggle('active', view === 'wiki');
   $('#navPages').classList.toggle('active', view === 'pages');
+  $('#navPdf').classList.toggle('active', view === 'pdf');
   $('#skillsNum').textContent = skills ? skills.length : '';
 
   const everything = [...S.live, ...S.closed, ...S.history];
@@ -5092,6 +5460,7 @@ function route() {
   if ((m = /^(wiki|skills)(?:\/([0-9a-f]{12}))?$/.exec(h))) return go(m[1], m[2]);
   if (h === 'context') return go('context');
   if (h === 'pages') return go('pages');
+  if (h === 'pdf') return go('pdf');
   if ((m = /^g\/([0-9a-f-]{36})$/.exec(h)) && groupById(m[1])) return go('group', m[1]);
   if (h === 'split') return go('split');
   go('overview');

@@ -49,6 +49,8 @@ const MODEL_DIR = path.join(DATA_DIR, 'models');
 const MAX_MODEL = 300 * 1048576;
 // PDFs dropped on a chat go the same way as models, into their own folder.
 const DOC_DIR = path.join(DATA_DIR, 'documents');
+// PDFs made in the PDF builder are kept for good, in Documents\PDF builder (tests use the data folder).
+const PDF_OUT = process.env.CS_PDF_DIR || (process.env.CS_TEST === '1' ? path.join(DATA_DIR, 'pdf-builder') : path.join(os.homedir(), 'Documents', 'PDF builder'));
 // Tests pass a fixed pid list instead of asking tasklist, switch off Windows
 // Terminal actions, and may replace the claude command with a harmless one.
 const FAKE_PIDS = process.env.CS_FAKE_PIDS !== undefined
@@ -147,6 +149,36 @@ async function receiveModel(req, res, url) {
   if (kind !== ext.toLowerCase()) { drop(); return fail2(400, `that is not a real ${ext.toUpperCase()} file`); }
   try { await pasteFiles(t, [file]); } catch (e) { return fail2(500, e.message); }
   log(`${ext.toLowerCase() === 'pdf' ? 'pdf' : 'model'} ${path.basename(file)} (${size} bytes) added to terminal ${t.id}`);
+  send(res, 200, { ok: true, path: file, size });
+}
+
+// A PDF made in the PDF builder, sent as the raw body: saved under the name given (" (2)" if
+// that name is taken) and never pruned.
+async function receivePdfSave(req, res, url) {
+  const fail2 = (code, error) => { if (!res.headersSent) send(res, code, { error }); };
+  if (Number(req.headers['content-length']) > MAX_MODEL) { req.resume(); return fail2(413, `PDFs up to ${MAX_MODEL / 1048576} MB`); }
+  const raw = String(url.searchParams.get('name') || '').split(/[\\/]/).pop().replace(/\.pdf$/i, '');
+  const base = raw.replace(/[^\w .()+-]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 100) || 'Combined';
+  fs.mkdirSync(PDF_OUT, { recursive: true });
+  let file = path.join(PDF_OUT, `${base}.pdf`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(PDF_OUT, `${base} (${n}).pdf`);
+  let size = 0;
+  const ok = await new Promise((resolve) => {
+    const out = fs.createWriteStream(file, { flags: 'wx' });
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > MAX_MODEL) { req.unpipe(out); out.destroy(); req.resume(); resolve('big'); }
+    });
+    req.on('error', () => resolve(false));
+    out.on('error', () => resolve(false));
+    out.on('finish', () => resolve(true));
+    req.pipe(out);
+  });
+  const drop = () => { try { fs.unlinkSync(file); } catch { /* gone */ } };
+  if (ok === 'big') { drop(); return fail2(413, `PDFs up to ${MAX_MODEL / 1048576} MB`); }
+  if (!ok) { drop(); return fail2(400, 'the PDF did not arrive whole'); }
+  if (!size || modelType(file, size) !== 'pdf') { drop(); return fail2(400, 'that is not a PDF'); }
+  log(`pdf builder saved ${path.basename(file)} (${size} bytes)`);
   send(res, 200, { ok: true, path: file, size });
 }
 
@@ -2287,6 +2319,10 @@ const STATIC = {
   '/vendor/xterm.js': ['vendor/xterm.js', 'text/javascript; charset=utf-8'],
   '/vendor/xterm.css': ['vendor/xterm.css', 'text/css; charset=utf-8'],
   '/vendor/addon-fit.js': ['vendor/addon-fit.js', 'text/javascript; charset=utf-8'],
+  // The PDF builder: pdf-lib (MIT) puts pages together, pdf.js (Apache-2.0) draws them. See vendor/pdf.
+  '/vendor/pdf/pdf-lib.min.js': ['vendor/pdf/pdf-lib.min.js', 'text/javascript; charset=utf-8'],
+  '/vendor/pdf/pdf.min.mjs': ['vendor/pdf/pdf.min.mjs', 'text/javascript; charset=utf-8'],
+  '/vendor/pdf/pdf.worker.min.mjs': ['vendor/pdf/pdf.worker.min.mjs', 'text/javascript; charset=utf-8'],
   // Fonts for the Night City and Netrunner looks (SIL Open Font License, see vendor/fonts).
   '/vendor/fonts/Orbitron-Variable.ttf': ['vendor/fonts/Orbitron-Variable.ttf', 'font/ttf'],
   '/vendor/fonts/Rajdhani-SemiBold.ttf': ['vendor/fonts/Rajdhani-SemiBold.ttf', 'font/ttf'],
@@ -2335,6 +2371,7 @@ async function handle(req, res, isRemote = false) {
 
   if (req.method === 'GET' && url.pathname === '/api/image') return sendImage(req, res, url);
   if (req.method === 'POST' && url.pathname === '/api/term/model') return receiveModel(req, res, url);
+  if (req.method === 'POST' && url.pathname === '/api/pdf/save') return receivePdfSave(req, res, url);
 
   const route = routes[`${req.method} ${url.pathname}`];
   if (!route) return send(res, 404, { error: 'not found' });

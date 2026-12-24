@@ -1587,8 +1587,8 @@ process.stdin.on('data', (d) => {
         assert.ok(fs.readFileSync(clip.json.paths[0]).equals(png));
         assert.strictEqual((await request(PORT, 'POST', '/api/term/clipboard-image', { body: { id: 'nope' }, headers: H })).status, 404);
         // A 3D model goes up as raw bytes and keeps its name; the bytes must match the kind.
-        const raw = (q, buf, hdr = H) => new Promise((resolve, reject) => {
-          const rq = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: '/api/term/model?' + q, headers: { Host: `127.0.0.1:${PORT}`, 'Content-Type': 'application/octet-stream', ...hdr } }, (res) => {
+        const raw = (q, buf, hdr = H, at = '/api/term/model?') => new Promise((resolve, reject) => {
+          const rq = http.request({ host: '127.0.0.1', port: PORT, method: 'POST', path: at + q, headers: { Host: `127.0.0.1:${PORT}`, 'Content-Type': 'application/octet-stream', ...hdr } }, (res) => {
             let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(t) }));
           });
           rq.on('error', reject);
@@ -1616,6 +1616,21 @@ process.stdin.on('data', (d) => {
         assert.ok(pdf.json.path.startsWith(path.join(data, 'documents')) && /\d-Bracket spec\.pdf$/.test(pdf.json.path), pdf.json.path);
         assert.strictEqual((await raw(`id=${tid}&name=fake.pdf`, stl)).status, 400, 'the bytes are not a PDF');
         assert.strictEqual(fs.readdirSync(path.join(data, 'documents')).length, 1, 'a refused PDF is not kept');
+        // The PDF builder saves what it made under the name given, in its own folder, kept for good.
+        const pdfBytes = fs.readFileSync(pdf.json.path);
+        const out1 = await raw('name=' + encodeURIComponent('Quote: v2/final.pdf'), pdfBytes, H, '/api/pdf/save?');
+        assert.strictEqual(out1.status, 200, JSON.stringify(out1.json));
+        assert.strictEqual(out1.json.path, path.join(data, 'pdf-builder', 'final.pdf'), 'only the last part of the name, nothing outside the folder');
+        const out2 = await raw('name=final', pdfBytes, H, '/api/pdf/save?');
+        assert.strictEqual(path.basename(out2.json.path), 'final (2).pdf', 'a taken name is not overwritten');
+        assert.strictEqual((await raw('name=x.pdf', stl, H, '/api/pdf/save?')).status, 400, 'only a real PDF is saved');
+        assert.strictEqual((await raw('name=x.pdf', pdfBytes, {}, '/api/pdf/save?')).status, 403, 'needs the app header');
+        assert.strictEqual(fs.readdirSync(path.join(data, 'pdf-builder')).length, 2);
+        for (const lib of ['/vendor/pdf/pdf-lib.min.js', '/vendor/pdf/pdf.min.mjs', '/vendor/pdf/pdf.worker.min.mjs']) {
+          const r = await request(PORT, 'GET', lib);
+          assert.strictEqual(r.status, 200, lib);
+          assert.match(String(r.headers['content-type']), /javascript/, lib);
+        }
       } finally {
         fs.rmSync(regFile, { force: true });
         await request(PORT, 'POST', '/api/term/kill', { body: { id: tid }, headers: H });
