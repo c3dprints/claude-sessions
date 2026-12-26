@@ -2,6 +2,10 @@
 
 Newest first. The top heading must match `version` in package.json (a test checks it).
 
+## 1.5.55
+
+- Put the chats in the sidebar in your own order: drag a chat up or down its list (In this app, or In Windows Terminal) and a line shows where it will land. On the phone, or without dragging, right-click (or long-press) a chat for Move to top of list, Move up and Move down. The order is saved on the PC, so the phone shows the same. New chats join at the bottom of their list.
+
 ## 1.5.54
 
 - New PDF builder in the sidebar, on the PC and the phone: add or drop one or more PDFs and every page shows as a picture. Drag pages (or use the arrows) to put them in order, turn them, and take out the ones you don't want, one at a time or by typing page numbers like 2, 5-7. Undo goes back a step. Save on PC puts the new PDF in Documents\PDF builder, Download saves it from the browser, and Add to chat sends it to a chat's prompt for Claude to read. Your original files are not changed. Uses pdf-lib (MIT) and pdf.js (Apache-2.0), kept in the app.

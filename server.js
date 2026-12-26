@@ -457,6 +457,7 @@ function snapshot() {
       notifyPc: !!store.state.settings.notifyPc,
       keepToProject: store.state.settings.keepToProject !== false,
       quickKeys: store.state.settings.quickKeys || [],
+      sideOrder: store.state.settings.sideOrder || [],
     },
   };
 }
@@ -2053,6 +2054,11 @@ const routes = {
     if (typeof b.autoTrust === 'boolean') store.state.settings.autoTrust = b.autoTrust;
     for (const k of ['notifyDone', 'notifyWaiting', 'notifyPc', 'keepToProject']) if (typeof b[k] === 'boolean') store.state.settings[k] = b[k];
     if (b.quickKeys !== undefined) store.state.settings.quickKeys = checkQuickKeys(b.quickKeys);
+    // The order chats were dragged into in the sidebar: session ids, first on top.
+    if (b.sideOrder !== undefined) {
+      if (!Array.isArray(b.sideOrder)) throw fail(400, 'sideOrder must be a list of session ids');
+      store.state.settings.sideOrder = [...new Set(b.sideOrder.map(String).filter((x) => /^[\w-]{8,64}$/.test(x)))].slice(0, 300);
+    }
     if (b.sleepAfter !== undefined) {
       if (!SLEEP_CHOICES.includes(b.sleepAfter)) throw fail(400, 'sleepAfter must be one of ' + SLEEP_CHOICES.join(', ') + ' minutes');
       store.state.settings.sleepAfter = b.sleepAfter;

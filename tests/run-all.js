@@ -1374,6 +1374,20 @@ function request(port, method, p, { body, headers = {}, ip = '127.0.0.1' } = {})
       await set([{ key: 'ctrl+s', text: '/shop', enter: false }]);
     });
 
+    await check('http: the order chats were dragged into in the sidebar is kept, ids only', async () => {
+      const st = (await request(PORT, 'GET', '/api/state')).json;
+      assert.deepStrictEqual(st.settings.sideOrder, []);
+      const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+      const r = await request(PORT, 'POST', '/api/settings', { body: { sideOrder: [B, A, B, '<script>', 7, ''] }, headers: H });
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      assert.deepStrictEqual(r.json.sideOrder, [B, A], 'repeats and anything not an id are dropped');
+      assert.deepStrictEqual((await request(PORT, 'GET', '/api/state')).json.settings.sideOrder, [B, A]);
+      assert.strictEqual((await request(PORT, 'POST', '/api/settings', { body: { sideOrder: 'nope' }, headers: H })).status, 400);
+      const many = Array.from({ length: 400 }, (_, i) => `id-${String(i).padStart(6, '0')}`);
+      assert.strictEqual((await request(PORT, 'POST', '/api/settings', { body: { sideOrder: many }, headers: H })).json.sideOrder.length, 300);
+      await request(PORT, 'POST', '/api/settings', { body: { sideOrder: [] }, headers: H });
+    });
+
     await check('http: notifications when a chat finishes or needs you, and the switches for them', async () => {
       const SN = '7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c';
       const state = async () => (await request(PORT, 'GET', '/api/state')).json;
